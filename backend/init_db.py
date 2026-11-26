@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, text
 from app import models_all  # noqa: F401  (registers every table, LMS included)
 from app.db import Base, SessionLocal, database_name, engine, server_url
 from app.models import User
-from seed import seed
+from seed import ADMIN_EMAIL, seed
 
 
 def _stamp_alembic() -> None:
@@ -51,6 +51,8 @@ def main(reset: bool) -> None:
         if db.query(User).count() == 0:
             seed(db)
             print("Seeded dummy data.")
+            print(f"Admin sign-in: {ADMIN_EMAIL} (password from ADMIN_PASSWORD in .env, or the default in the README)")
+            print("Demo users sign in with their email and DEMO_USER_PASSWORD, e.g. alex.mwangi@example.com")
         else:
             print("Data already present. Use --reset to start again.")
     _stamp_alembic()

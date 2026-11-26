@@ -32,8 +32,44 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(120))
     initials: Mapped[str] = mapped_column(String(4))
     email: Mapped[str] = mapped_column(String(160), unique=True)
-    # Used by RBAC later. In the POC every role is allowed everything.
+    # One of app.security.ROLES: Employee, CourseAuthor, LearningAdmin, InnovationAdmin.
     role: Mapped[str] = mapped_column(String(40), default="Employee")
+    password_hash: Mapped[Optional[str]] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_by_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    ip: Mapped[Optional[str]] = mapped_column(String(45))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ActivityLog(Base):
+    """Audit trail: what each person did and when. Shown on the admin console."""
+    __tablename__ = "activity_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), index=True)
+    actor_email: Mapped[Optional[str]] = mapped_column(String(160))  # kept for failed sign-ins
+    action: Mapped[str] = mapped_column(String(60), index=True)       # e.g. idea.submitted
+    category: Mapped[str] = mapped_column(String(30), index=True)     # e.g. idea
+    summary: Mapped[str] = mapped_column(String(400))
+    entity_type: Mapped[Optional[str]] = mapped_column(String(30))
+    entity_id: Mapped[Optional[int]] = mapped_column(Integer)
+    ip: Mapped[Optional[str]] = mapped_column(String(45))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+    user: Mapped[Optional["User"]] = relationship(foreign_keys=[user_id])
 
 
 class Horizon(Base):
