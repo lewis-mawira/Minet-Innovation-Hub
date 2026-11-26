@@ -24,6 +24,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   } catch {
     throw new ApiError(0, 'Cannot reach the API. Is the backend running on port 8000?');
   }
+  if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('auth:expired'));
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -50,6 +51,7 @@ function upload<T>(path: string, form: FormData, onProgress?: (percent: number) 
       let data: unknown = null;
       try { data = JSON.parse(xhr.responseText); } catch { /* non-JSON error body */ }
       if (xhr.status >= 200 && xhr.status < 300) return resolve(data as T);
+      if (xhr.status === 401) window.dispatchEvent(new Event('auth:expired'));
       const detail = (data as { detail?: unknown } | null)?.detail;
       const errors = detail && typeof detail === 'object' && 'errors' in detail
         ? (detail as { errors: Record<string, string> }).errors : {};

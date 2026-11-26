@@ -1,11 +1,10 @@
 import { Link } from 'react-router-dom';
 import { ChevronLeft, Menu } from 'lucide-react';
-import { useApp } from '../state/AppContext';
+import { AccountMenu } from './AccountMenu';
 import { useMobileNav } from './Layout';
 import { SearchBox } from './SearchBox';
 
 export function PageHeader({ title, subtitle, back }: { title: string; subtitle?: string; back?: { to: string; label: string } }) {
-  const { user } = useApp();
   const { toggle } = useMobileNav();
   return (
     <header className="topbar">
@@ -23,7 +22,7 @@ export function PageHeader({ title, subtitle, back }: { title: string; subtitle?
         <SearchBox />
         <Link to="/help" className="toolbar-link">Help</Link>
         <span className="dot" aria-hidden="true" />
-        <span className="toolbar-link">{user.name}</span>
+        <AccountMenu />
       </div>
     </header>
   );

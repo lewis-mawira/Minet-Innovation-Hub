@@ -12,7 +12,6 @@ import { CourseDetail } from './pages/CourseDetail';
 import { LessonPlayer } from './pages/LessonPlayer';
 import { AssessmentRunner } from './pages/AssessmentRunner';
 import { MyLearning } from './pages/MyLearning';
-import { VerifyCertificate } from './pages/VerifyCertificate';
 import { Knowledge } from './pages/Knowledge';
 import { LibraryCategory } from './pages/LibraryCategory';
 import { Leaderboard } from './pages/Leaderboard';
@@ -21,6 +20,12 @@ import { NotFound } from './pages/NotFound';
 import { CourseStudio } from './pages/admin/CourseStudio';
 import { CourseEditor } from './pages/admin/CourseEditor';
 import { Analytics } from './pages/admin/Analytics';
+import { AdminOverview } from './pages/admin/AdminOverview';
+import { AdminUsers } from './pages/admin/AdminUsers';
+import { AdminUserDetail } from './pages/admin/AdminUserDetail';
+import { AdminActivity } from './pages/admin/AdminActivity';
+import { AdminIdeas } from './pages/admin/AdminIdeas';
+import { RequirePermission } from './components/RequirePermission';
 
 export function App() {
   return (
@@ -38,14 +43,19 @@ export function App() {
         <Route path="learn/lessons/:id" element={<LessonPlayer />} />
         <Route path="learn/assessments/:id" element={<AssessmentRunner />} />
         <Route path="learn/my-learning" element={<MyLearning />} />
-        <Route path="verify" element={<VerifyCertificate />} />
-        <Route path="verify/:code" element={<VerifyCertificate />} />
         <Route path="knowledge" element={<Knowledge />} />
         <Route path="knowledge/library/:slug" element={<LibraryCategory />} />
         <Route path="leaderboard" element={<Leaderboard />} />
-        <Route path="admin/course-studio" element={<CourseStudio />} />
-        <Route path="admin/course-studio/:id" element={<CourseEditor />} />
-        <Route path="admin/analytics" element={<Analytics />} />
+        {/* Admin console: Innovation admins only */}
+        <Route path="admin" element={<RequirePermission permission="admin:access"><AdminOverview /></RequirePermission>} />
+        <Route path="admin/users" element={<RequirePermission permission="admin:access"><AdminUsers /></RequirePermission>} />
+        <Route path="admin/users/:id" element={<RequirePermission permission="admin:access"><AdminUserDetail /></RequirePermission>} />
+        <Route path="admin/activity" element={<RequirePermission permission="admin:access"><AdminActivity /></RequirePermission>} />
+        <Route path="admin/ideas" element={<RequirePermission permission="admin:access"><AdminIdeas /></RequirePermission>} />
+        {/* Academy administration: by permission */}
+        <Route path="admin/course-studio" element={<RequirePermission permission="course:edit"><CourseStudio /></RequirePermission>} />
+        <Route path="admin/course-studio/:id" element={<RequirePermission permission="course:edit"><CourseEditor /></RequirePermission>} />
+        <Route path="admin/analytics" element={<RequirePermission permission="analytics:view"><Analytics /></RequirePermission>} />
         <Route path="help" element={<Help />} />
         <Route path="*" element={<NotFound />} />
       </Route>

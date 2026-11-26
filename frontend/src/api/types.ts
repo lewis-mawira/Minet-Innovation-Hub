@@ -1,4 +1,8 @@
-export interface User { id: number; name: string; initials: string; role: string; permissions?: string[] }
+export type Role = 'Employee' | 'CourseAuthor' | 'LearningAdmin' | 'InnovationAdmin';
+export interface User {
+  id: number; name: string; initials: string; email: string; role: Role;
+  permissions?: string[]; must_change_password?: boolean;
+}
 export interface Horizon { id: number; name: string; description: string; short_description: string }
 export interface InnovationType { id: number; name: string; short_description: string }
 export interface Stage { id: number; name: string; description: string }
@@ -46,7 +50,8 @@ export interface LeaderEntry {
 }
 export interface LeaderboardData {
   tab: 'learning' | 'ideas'; period: string; column_label: string; entries: LeaderEntry[];
-  me: { rank: number; name: string; initials: string; value: number; summary: string };
+  /** null for accounts that are not ranked (Innovation admins). */
+  me: { rank: number; name: string; initials: string; value: number; summary: string } | null;
   total: number; note: string;
 }
 export interface PathCard {
@@ -71,3 +76,47 @@ export interface ImpactData {
   library: { slug: string; title: string; description: string; meta: string; cta: string; count: number }[];
 }
 export interface SearchResult { type: string; title: string; subtitle: string; path: string }
+
+/* ---------- Admin console ---------- */
+export interface RoleInfo { value: Role; label: string; description: string }
+export interface AdminUserRow {
+  id: number; name: string; initials: string; email: string; role: Role; is_active: boolean;
+  must_change_password: boolean; locked: boolean; created_at: string | null; last_login_at: string | null;
+  last_activity_at: string | null; ideas_submitted: number; paths_completed: number;
+}
+export interface AdminUsersData { items: AdminUserRow[]; roles: RoleInfo[] }
+export interface ActivityItem {
+  id: number; created_at: string; action: string; category: string; summary: string; entity_type: string | null;
+  entity_id: number | null; ip: string | null; actor_email: string | null;
+  user: { id: number; name: string; initials: string; email: string } | null;
+}
+export interface AdminOverviewData {
+  stats: {
+    users_total: number; users_active: number; admins: number; signed_in_7d: number; never_signed_in: number;
+    logins_24h: number; failed_logins_24h: number; ideas_submitted: number; drafts: number; experiments: number;
+    paths_completed: number; mentor_requests: number;
+    courses_published: number; enrolments: number; certificates_issued: number;
+  };
+  ideas_by_status: { status: string; count: number }[];
+  series: { date: string; logins: number; actions: number }[];
+  top_users: { id: number; name: string; initials: string; count: number }[];
+  inactive_users: { id: number; name: string; last_login_at: string | null }[];
+  inactive_count: number;
+  recent: ActivityItem[];
+}
+export interface AdminUserDetailData {
+  user: AdminUserRow; ideas: (RecordCard & { created_at: string | null })[]; experiments: RecordCard[];
+  learning: { id: number; title: string; percent: number; status: string }[];
+  courses: { id: number; title: string; status: string; percent: number; completed_at: string | null }[];
+  certificates: number; mentor_requests: number;
+  activity: ActivityItem[];
+}
+export interface AdminActivityData {
+  items: ActivityItem[]; total: number; limit: number; offset: number; categories: string[]; actions: string[];
+}
+export interface AdminIdeaRow {
+  id: number; reference_id: string | null; title: string; status: string; stage: string;
+  owner: { id: number; name: string }; horizon: string | null; types: string[]; challenge: string | null;
+  created_at: string | null; submitted_at: string | null;
+}
+export interface AdminIdeaDetail extends IdeaDetail { owner_email: string; created_at: string | null; submitted_at: string | null }

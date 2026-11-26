@@ -1,7 +1,8 @@
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowRight, BarChart3, Book, GraduationCap, Home, Lightbulb, Search, Sparkles,
-  Wand2 } from 'lucide-react';
-import logo from '../assets/minet-logo.png';
+import { ArrowRight, BarChart3, Book, GraduationCap, Home, LayoutDashboard, LineChart, Lightbulb, Search,
+  Sparkles, Wand2 } from 'lucide-react';
+import logo from '../assets/minet-logo-stacked.png';
+import { useApp } from '../state/AppContext';
 
 const NAV = [
   { to: '/', label: 'Home', icon: Home, active: (p: string) => p === '/' || p.startsWith('/leaderboard') },
@@ -16,19 +17,26 @@ const NAV = [
   { to: '/knowledge', label: 'Knowledge & impact', icon: BarChart3, active: (p: string) => p.startsWith('/knowledge') },
 ];
 
-// Kept separate so it can move into the admin portal later without touching NAV.
+// Each link appears only for people holding the permission. The server enforces the same rules.
 const ADMIN_NAV = [
-  { to: '/admin/course-studio', label: 'AI Course Studio', icon: Wand2,
-    active: (p: string) => p.startsWith('/admin') },
+  { to: '/admin', label: 'Admin console', icon: LayoutDashboard, permission: 'admin:access',
+    active: (p: string) => p === '/admin' || p.startsWith('/admin/users') || p.startsWith('/admin/activity')
+      || p.startsWith('/admin/ideas') },
+  { to: '/admin/course-studio', label: 'AI Course Studio', icon: Wand2, permission: 'course:edit',
+    active: (p: string) => p.startsWith('/admin/course-studio') },
+  { to: '/admin/analytics', label: 'Learning analytics', icon: LineChart, permission: 'analytics:view',
+    active: (p: string) => p.startsWith('/admin/analytics') },
 ];
 
 export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNavigate?: () => void }) {
   const { pathname } = useLocation();
+  const { can } = useApp();
+  const adminLinks = ADMIN_NAV.filter((n) => can(n.permission));
   return (
     <aside className={`sidebar ${open ? 'is-open' : ''}`}>
       <div>
         <Link to="/" aria-label="Minet Innovation Hub home" onClick={onNavigate}>
-          <img className="sidebar__logo" src={logo} alt="Minet, Secure Tomorrow" />
+          <img className="sidebar__logo" src={logo} alt="Minet, Centre for Innovation and Analytics" />
         </Link>
         <div className="sidebar__label">Innovation Hub</div>
         <nav className="nav" aria-label="Main">
@@ -39,17 +47,19 @@ export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNaviga
             </Link>
           ))}
         </nav>
-        <div className="nav__section">
-          <span className="nav__heading">Administration</span>
-          <nav className="nav" aria-label="Administration">
-            {ADMIN_NAV.map(({ to, label, icon: Icon, active }) => (
-              <Link key={to} to={to} className={`nav__item ${active(pathname) ? 'is-active' : ''}`}
-                    aria-current={active(pathname) ? 'page' : undefined} onClick={onNavigate}>
-                <Icon size={18} strokeWidth={1.6} /> {label}
-              </Link>
-            ))}
-          </nav>
-        </div>
+        {adminLinks.length > 0 && (
+          <div className="nav__section">
+            <span className="nav__heading">Administration</span>
+            <nav className="nav" aria-label="Administration">
+              {adminLinks.map(({ to, label, icon: Icon, active }) => (
+                <Link key={to} to={to} className={`nav__item ${active(pathname) ? 'is-active' : ''}`}
+                      aria-current={active(pathname) ? 'page' : undefined} onClick={onNavigate}>
+                  <Icon size={18} strokeWidth={1.6} /> {label}
+                </Link>
+              ))}
+            </nav>
+          </div>
+        )}
       </div>
       <div className="sidebar__cta">
         <div className="sidebar__cta-head">
