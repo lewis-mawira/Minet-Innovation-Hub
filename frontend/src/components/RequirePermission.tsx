@@ -11,7 +11,7 @@ export function RequirePermission({ permission, children }: { permission: string
     <>
       <PageHeader title="You don't have access to this page" />
       <section className="card">
-        <p>Your role does not include this area. If you need it, ask an Innovation admin.</p>
+        <p>Your role does not include this area. If you need it, ask your administrator.</p>
         <p><Link to="/" className="linkbtn">Back to Home</Link></p>
       </section>
     </>

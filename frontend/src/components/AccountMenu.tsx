@@ -28,7 +28,8 @@ export function AccountMenu() {
       {open && (
         <div className="account__menu" role="menu">
           <div className="account__who"><strong>{user.name}</strong><span>{user.email}</span>
-            <span className="pill">{roleLabel(user.role)}</span></div>
+            <span className="pills"><span className="pill">{roleLabel(user.role)}</span>
+              {user.level && user.role !== 'SuperAdmin' && user.role !== 'ITAdmin' && <span className="pill pill--dark">{user.level}</span>}</span></div>
           <button role="menuitem" onClick={() => { setOpen(false); setDone(false); setPw(true); }}>Change password</button>
           <button role="menuitem" onClick={async () => { navigate('/'); await logout(); }}>Sign out</button>
         </div>

@@ -1,6 +1,7 @@
-export type Role = 'Employee' | 'CourseAuthor' | 'LearningAdmin' | 'InnovationAdmin';
+export type Role = 'Employee' | 'InnovationAdmin' | 'ITAdmin' | 'SuperAdmin';
+export type Level = 'Explorer' | 'Associate' | 'Practitioner' | 'Champion';
 export interface User {
-  id: number; name: string; initials: string; email: string; role: Role;
+  id: number; name: string; initials: string; email: string; role: Role; level?: Level;
   permissions?: string[]; must_change_password?: boolean;
 }
 export interface Horizon { id: number; name: string; description: string; short_description: string }
@@ -12,6 +13,7 @@ export interface Reference {
 }
 
 export interface ChallengeCardData {
+  approval_status?: 'Approved' | 'Pending' | 'Rejected';
   id: number; title: string; how_might_we: string; source: string; horizon: string; types: string[];
   sponsor: string; status: string; is_illustrative: boolean; is_featured: boolean;
 }
@@ -80,7 +82,7 @@ export interface SearchResult { type: string; title: string; subtitle: string; p
 /* ---------- Admin console ---------- */
 export interface RoleInfo { value: Role; label: string; description: string }
 export interface AdminUserRow {
-  id: number; name: string; initials: string; email: string; role: Role; is_active: boolean;
+  id: number; name: string; initials: string; email: string; role: Role; level?: Level; is_active: boolean;
   must_change_password: boolean; locked: boolean; created_at: string | null; last_login_at: string | null;
   last_activity_at: string | null; ideas_submitted: number; paths_completed: number;
 }
@@ -120,3 +122,31 @@ export interface AdminIdeaRow {
   created_at: string | null; submitted_at: string | null;
 }
 export interface AdminIdeaDetail extends IdeaDetail { owner_email: string; created_at: string | null; submitted_at: string | null }
+
+/* ---------- Levels, challenges and security (role features) ---------- */
+export interface LevelPerson {
+  id: number; name: string; email: string; role: Role; level: Level; next_level: Level | null;
+  courses_completed: number; certificates: number; ideas_submitted: number; last_changed: string | null;
+}
+export interface LevelHistoryItem { from: Level; to: Level; reason: string; time: string; by: string | null }
+export interface MyLevel { level: Level; next_level: Level | null; levels: Level[]; history: LevelHistoryItem[] }
+
+export interface ManagedChallenge extends ChallengeCardData {
+  approval_status: 'Approved' | 'Pending' | 'Rejected'; review_note: string | null; background: string | null;
+  success_looks_like: string | null; created_by: string | null; reviewed_by: string | null;
+  reviewed_at: string | null; created_by_id: number | null; opens_at: string | null; closes_at: string | null;
+}
+export interface ManagedChallenges { items: ManagedChallenge[]; pending_count: number; can_approve: boolean; sources: string[] }
+
+export interface SecurityEvent { id: number; time: string; action: string; summary: string; user: string | null; email: string | null; ip: string | null }
+export interface SecurityOverview {
+  failed_24h: number; failed_7d: number; signins_24h: number; password_changes_7d: number; active_sessions: number;
+  must_change_password: number; recent: SecurityEvent[];
+  locked_now: { id: number; name: string; email: string; role: Role; locked_until: string }[];
+  noisy_addresses: { ip: string; failures: number }[];
+}
+export interface SecurityAccount {
+  id: number; name: string; email: string; role: Role; is_active: boolean; locked: boolean; locked_until: string | null;
+  failed_attempts: number; must_change_password: boolean; last_login_at: string | null; active_sessions: number;
+  can_unlock: boolean; can_reset: boolean;
+}

@@ -52,7 +52,7 @@ export function AdminOverview() {
     { label: 'Courses published', value: s.courses_published, note: 'Innovation Academy' },
     { label: 'Course enrolments', value: s.enrolments, note: 'Across all courses' },
     { label: 'Certificates issued', value: s.certificates_issued, note: 'Not revoked' },
-    { label: 'Innovation admins', value: s.admins, note: 'Can see this console' },
+    { label: 'Super and IT admins', value: s.admins, note: 'Super admins and IT admins' },
   ] : [];
 
   return (

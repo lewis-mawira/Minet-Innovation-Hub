@@ -616,3 +616,12 @@ a.path:hover, a.nextpath:hover { box-shadow: var(--shadow-card-hover); }
   .choice-row { grid-template-columns: 1fr; }
   .challenge__facts { grid-template-columns: 1fr 1fr; }
 }
+
+/* Academy level card (Learn page) */
+.levelcard { margin: 16px 0; }
+.levelcard__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.levelcard__steps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 12px 0; flex-wrap: wrap; }
+.levelcard__steps li { flex: 1 1 110px; text-align: center; padding: 8px 10px; border-radius: var(--radius-sm); font-size: 12.5px;
+  background: #f1f5f9; color: var(--muted); border: 1px solid var(--border); }
+.levelcard__steps li.is-done { background: var(--red-tint); color: var(--ink); }
+.levelcard__steps li.is-now { background: var(--red); color: #fff; font-weight: 600; border-color: var(--red); }

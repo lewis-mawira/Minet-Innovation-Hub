@@ -19,8 +19,9 @@ const NAV = [
 // Each link appears only for people holding the permission. The server enforces the same rules.
 const ADMIN_NAV = [
   { to: '/admin', label: 'Admin console', icon: LayoutDashboard, permission: 'admin:access',
-    active: (p: string) => p === '/admin' || p.startsWith('/admin/users') || p.startsWith('/admin/activity')
-      || p.startsWith('/admin/ideas') },
+    active: (p: string) => p === '/admin' || p.startsWith('/admin/overview') || p.startsWith('/admin/users')
+      || p.startsWith('/admin/activity') || p.startsWith('/admin/ideas') || p.startsWith('/admin/security')
+      || p.startsWith('/admin/levels') || p.startsWith('/admin/challenges') },
   { to: '/admin/course-studio', label: 'AI Course Studio', icon: Wand2, permission: 'course:edit',
     active: (p: string) => p.startsWith('/admin/course-studio') },
   { to: '/admin/analytics', label: 'Learning analytics', icon: LineChart, permission: 'analytics:view',

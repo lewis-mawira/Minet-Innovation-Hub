@@ -6,7 +6,7 @@ import { ChangePasswordScreen, Login } from '../pages/Login';
 interface AppState {
   user: User;
   reference: Reference;
-  /** True for Innovation admins only: gates users, activity and all-ideas. */
+  /** True for Super admins only. */
   isAdmin: boolean;
   can: (permission: string) => boolean;
   logout: () => Promise<void>;
@@ -64,7 +64,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const perms = user.permissions ?? [];
   const value: AppState = {
-    user, reference, isAdmin: user.role === 'InnovationAdmin', logout, refresh: load,
+    user, reference, isAdmin: user.role === 'SuperAdmin', logout, refresh: load,
     can: (p) => perms.includes('*') || perms.includes(p),
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

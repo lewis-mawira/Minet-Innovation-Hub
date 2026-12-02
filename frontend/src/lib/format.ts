@@ -40,6 +40,11 @@ const LABELS: Record<string, string> = {
   'admin.material_uploaded': 'Source material uploaded', 'admin.material_deleted': 'Source material deleted',
   'admin.generation_started': 'AI generation started', 'admin.generation_retried': 'AI generation retried',
   'admin.generation_cancelled': 'AI generation cancelled', 'admin.course_imported': 'Course imported',
+  'admin.role_changed': 'Role changed', 'admin.account_unlocked': 'Account unlocked',
+  'admin.session_revoked': 'Signed out of every device', 'admin.level_changed': 'Level changed',
+  'admin.security_exported': 'Security log exported', 'challenge.proposed': 'Challenge proposed',
+  'challenge.created': 'Challenge created', 'challenge.approved': 'Challenge approved',
+  'challenge.rejected': 'Challenge rejected', 'challenge.updated': 'Challenge edited',
   'admin.certificate_revoked': 'Certificate revoked', 'admin.certificate_reissued': 'Certificate reissued',
 };
 
@@ -47,12 +52,12 @@ export const actionLabel = (a: string) => LABELS[a] ?? a;
 export const categoryLabel = (c: string) => c.charAt(0).toUpperCase() + c.slice(1);
 
 export const ROLE_LABELS: Record<string, string> = {
-  Employee: 'Employee', CourseAuthor: 'Course author', LearningAdmin: 'Learning admin', InnovationAdmin: 'Innovation admin',
+  Employee: 'Employee', InnovationAdmin: 'Innovation admin', ITAdmin: 'IT admin', SuperAdmin: 'Super admin',
 };
 export const roleLabel = (r: string) => ROLE_LABELS[r] ?? r;
 export const ROLE_INFO = [
-  { value: 'Employee', label: 'Employee', description: 'uses the Innovation Hub and takes courses' },
-  { value: 'CourseAuthor', label: 'Course author', description: 'also creates and edits courses' },
-  { value: 'LearningAdmin', label: 'Learning admin', description: 'also publishes courses, issues certificates, sees analytics' },
-  { value: 'InnovationAdmin', label: 'Innovation admin', description: 'everything, including users and activity' },
+  { value: 'Employee', label: 'Employee', description: 'submits ideas, takes courses and earns certificates' },
+  { value: 'InnovationAdmin', label: 'Innovation admin', description: 'creates and publishes content, proposes challenges, promotes levels' },
+  { value: 'ITAdmin', label: 'IT admin', description: 'sees sign-ins and password changes, unlocks accounts' },
+  { value: 'SuperAdmin', label: 'Super admin', description: 'everything, including users, roles and approvals' },
 ];

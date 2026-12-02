@@ -1,7 +1,7 @@
 import { Notifications } from './pages/Notifications';
 import { NotificationPreferences } from './pages/NotificationPreferences';
 import { Engagement } from './pages/admin/Engagement';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { Home } from './pages/Home';
 import { Explore } from './pages/Explore';
@@ -27,6 +27,10 @@ import { AdminUsers } from './pages/admin/AdminUsers';
 import { AdminUserDetail } from './pages/admin/AdminUserDetail';
 import { AdminActivity } from './pages/admin/AdminActivity';
 import { AdminIdeas } from './pages/admin/AdminIdeas';
+import { AdminSecurity } from './pages/admin/AdminSecurity';
+import { AdminLevels } from './pages/admin/AdminLevels';
+import { AdminChallenges } from './pages/admin/AdminChallenges';
+import { AdminHome } from './pages/admin/AdminHome';
 import { RequirePermission } from './components/RequirePermission';
 
 export function App() {
@@ -47,12 +51,16 @@ export function App() {
         <Route path="knowledge" element={<Knowledge />} />
         <Route path="knowledge/library/:slug" element={<LibraryCategory />} />
         <Route path="leaderboard" element={<Leaderboard />} />
-        {/* Admin console: Innovation admins only */}
-        <Route path="admin" element={<RequirePermission permission="admin:access"><AdminOverview /></RequirePermission>} />
-        <Route path="admin/users" element={<RequirePermission permission="admin:access"><AdminUsers /></RequirePermission>} />
-        <Route path="admin/users/:id" element={<RequirePermission permission="admin:access"><AdminUserDetail /></RequirePermission>} />
-        <Route path="admin/activity" element={<RequirePermission permission="admin:access"><AdminActivity /></RequirePermission>} />
-        <Route path="admin/ideas" element={<RequirePermission permission="admin:access"><AdminIdeas /></RequirePermission>} />
+        {/* Admin console: each page needs its own permission, so each role sees only its own tabs */}
+        <Route path="admin" element={<RequirePermission permission="admin:access"><AdminHome /></RequirePermission>} />
+        <Route path="admin/overview" element={<RequirePermission permission="idea:view_all"><AdminOverview /></RequirePermission>} />
+        <Route path="admin/users" element={<RequirePermission permission="user:manage"><AdminUsers /></RequirePermission>} />
+        <Route path="admin/users/:id" element={<RequirePermission permission="user:manage"><AdminUserDetail /></RequirePermission>} />
+        <Route path="admin/activity" element={<RequirePermission permission="activity:view_all"><AdminActivity /></RequirePermission>} />
+        <Route path="admin/ideas" element={<RequirePermission permission="idea:view_all"><AdminIdeas /></RequirePermission>} />
+        <Route path="admin/security" element={<RequirePermission permission="security:view"><AdminSecurity /></RequirePermission>} />
+        <Route path="admin/levels" element={<RequirePermission permission="level:manage"><AdminLevels /></RequirePermission>} />
+        <Route path="admin/challenges" element={<RequirePermission permission="challenge:propose"><AdminChallenges /></RequirePermission>} />
         {/* Academy administration: by permission */}
         <Route path="admin/course-studio" element={<RequirePermission permission="course:edit"><CourseStudio /></RequirePermission>} />
         <Route path="admin/course-studio/:id" element={<RequirePermission permission="course:edit"><CourseEditor /></RequirePermission>} />
