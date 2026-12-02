@@ -1,14 +1,19 @@
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 
-from .routers import (activity, admin, auth, challenges, home, ideas, knowledge, leaderboard, learning,
-                      lms_admin, lms_analytics, lms_assessments, lms_assets, lms_catalog,
-                      lms_certificates, reference, search)
+from . import config
+from .routers import (activity, admin, auth, challenges, engagement, home, ideas, knowledge, leaderboard,
+                      learning, lms_admin, lms_analytics, lms_assessments, lms_assets, lms_catalog,
+                      lms_certificates, lms_media, reference, search)
 from .db import SessionLocal
 from .models import User
 from .security import ROLES, get_current_user
@@ -16,6 +21,7 @@ from .security import ROLES, get_current_user
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)-7s %(name)s  %(message)s")
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -26,17 +32,29 @@ async def lifespan(_: FastAPI):
         unknown = {role: n for role, n in rows if role not in ROLES}
         if unknown:
             logging.getLogger("hub.startup").warning(
-                "Accounts with unrecognised roles %s get no permissions (this is why an admin may not see the "
-                "admin console). Run `python init_db.py` to convert the old 'admin'/'user' roles.", unknown)
+                "Accounts with unrecognised roles %s get no permissions. "
+                "Run `python init_db.py` to convert old roles.", unknown)
     except Exception as exc:  # pragma: no cover - the database may simply not be ready yet
         logging.getLogger("hub.startup").warning("Startup check skipped: %s", exc)
     yield
 
 
-app = FastAPI(title="Minet Innovation Hub API", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="Minet Innovation Hub API", version="0.4.0", lifespan=lifespan)
+
+
+def _allowed_origins() -> list[str]:
+    """Where the website may be served from: local development, APP_BASE_URL and CORS_ORIGINS."""
+    origins = {"http://localhost:5173", "http://127.0.0.1:5173"}
+    base = urlparse(os.getenv("APP_BASE_URL", ""))
+    if base.scheme and base.netloc:
+        origins.add(f"{base.scheme}://{base.netloc}")
+    origins |= {o.strip().rstrip("/") for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()}
+    return sorted(origins)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=_allowed_origins(),
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
 )
 
@@ -51,9 +69,31 @@ app.include_router(auth.router)
 # Innovation Hub: every route requires a signed-in user.
 for module in (reference, home, challenges, ideas, learning, leaderboard, knowledge, search, activity):
     app.include_router(module.router, dependencies=[Depends(get_current_user)])
-# Admin console (users, activity, ideas): Innovation Admin only, enforced inside the router.
+# Admin console (users, activity, ideas): permission checks are inside the router.
 app.include_router(admin.router)
-# Academy (LMS). Every endpoint declares its own permission; the one deliberately public
-# route is certificate verification (/api/lms/certificates/verify/{code}).
-for module in (lms_catalog, lms_assessments, lms_certificates, lms_assets, lms_admin, lms_analytics):
+# Academy (LMS) and engagement. Every endpoint declares its own permission; the one deliberately
+# public route is certificate verification (/api/lms/certificates/verify/{code}).
+for module in (lms_catalog, lms_assessments, lms_certificates, lms_assets, lms_admin, lms_analytics,
+               lms_media, engagement):
     app.include_router(module.router)
+
+
+def mount_website(application: FastAPI, dist: Path) -> None:
+    """Serve the built website (npm run build in frontend/) from this same process, so hosting
+    needs no separate web server. Call it after every API route is registered: those win."""
+    application.mount("/assets", StaticFiles(directory=dist / "assets"), name="site-assets")
+
+    @application.get("/{path:path}", include_in_schema=False)
+    def website(path: str):
+        if path == "api" or path.startswith("api/"):
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        target = (dist / path).resolve()
+        if path and target.is_file() and dist.resolve() in target.parents:
+            return FileResponse(target)
+        # Any other address is a page of the app: the browser's router takes it from here.
+        return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if config._flag("SERVE_FRONTEND", True) and (FRONTEND_DIST / "index.html").is_file():
+    mount_website(app, FRONTEND_DIST)

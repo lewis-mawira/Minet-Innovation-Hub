@@ -1,13 +1,26 @@
-import { FormEvent, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, Pencil, Plus, Trash2 } from 'lucide-react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, ChevronDown, ChevronUp, Film, Pencil, Plus, Trash2 } from 'lucide-react';
 import { ApiError, api, useApi } from '../../../api/client';
 import { formatMinutes, type AdminCourse, type ContentBlock,
-         type LessonSummary, type ModuleSummary } from '../../../api/lms';
+         type LessonSummary, type ModuleSummary,
+         type PictureSuggestion } from '../../../api/lms';
 import { Modal } from '../../../components/Modal';
 import { ErrorMsg, Loading } from '../../../components/Bits';
 import { ReviewableBlock } from '../../../components/lms/BlockRenderer';
+import { LessonVideoPanel } from '../../../components/lms/LessonVideoPanel';
+import { RichTextEditor } from '../../../components/lms/RichTextEditor';
+import { NarrationScriptEditor, isScript } from '../../../components/lms/NarrationScriptEditor';
+import { PictureFinderButton, usePictureSuggestions } from '../../../components/lms/PictureFinder';
+import { isNarration } from '../../../components/lms/NarrationPlayer';
+import { SlidesEditor } from '../../../components/lms/SlidesEditor';
 
 const EDITABLE_TEXT: ContentBlock['block_type'][] = ['rich_text', 'slide', 'notes', 'html_fallback'];
+
+/** Blocks that only have plain text still open in the formatted editor. */
+function textAsHtml(value: string): string {
+  const escape = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return value.split(/\n\s*\n/).filter((p) => p.trim()).map((p) => `<p>${escape(p.trim())}</p>`).join('');
+}
 
 /* ------------------------------------------------------------- block editor -- */
 
@@ -64,26 +77,13 @@ function BlockEditor({ block, onClose, onSaved }: {
           <input id="b-title" value={title} onChange={(e) => setTitle(e.target.value)} />
         </div>
         {isText && (
-          <>
-            <div className="field">
-              <label htmlFor="b-html">Content (HTML)</label>
-              <textarea id="b-html" rows={10} value={html} onChange={(e) => setHtml(e.target.value)} />
-              <p className="field__hint">
-                Sanitised on save. Scripts, iframes and event handlers are removed.
-              </p>
-            </div>
-            <div className="field">
-              <label htmlFor="b-text">Plain-text version</label>
-              <textarea id="b-text" rows={3} value={text} onChange={(e) => setText(e.target.value)} />
-              <p className="field__hint">Used for search and duration estimates.</p>
-            </div>
-          </>
+          <RichTextEditor id="b-content" label="Content" initialHtml={html || textAsHtml(text)}
+                          onChange={(nextHtml, nextText) => { setHtml(nextHtml); setText(nextText); }} />
         )}
         {isList && (
           <div className="field">
             <label htmlFor="b-items">Items</label>
-            <textarea id="b-items" rows={6} value={items} onChange={(e) => setItems(e.target.value)} />
-            <p className="field__hint">One per line.</p>
+            <textarea id="b-items" rows={6} value={items} placeholder="One item per line" onChange={(e) => setItems(e.target.value)} />
           </div>
         )}
         {!isText && !isList && (
@@ -104,23 +104,95 @@ function BlockEditor({ block, onClose, onSaved }: {
   );
 }
 
+/** "slide text", "slide text and narration", ... */
+function listOf(items: string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
 /* ------------------------------------------------------------ lesson editor -- */
 
-function LessonEditor({ lessonId, onClose, onChanged }: {
-  lessonId: number; onClose: () => void; onChanged: () => void;
+function LessonEditor({ lessonId, suggestion, onClose, onChanged }: {
+  lessonId: number; suggestion: PictureSuggestion | null;
+  onClose: () => void; onChanged: () => void;
 }) {
   // Admin route: serves drafts too, and includes the review flags.
-  const { data, error, loading, reload } = useApi<{ lesson: LessonSummary & { blocks: ContentBlock[] } }>(
+  const { data, error, loading, reload } = useApi<{ lesson: LessonSummary & { blocks: ContentBlock[] }; video_outdated: string[]; video_updating: boolean; video_retrying: boolean }>(
     `/lms/admin/lessons/${lessonId}`);
   const [editing, setEditing] = useState<ContentBlock | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const [scriptOpen, setScriptOpen] = useState(false);
+  const [slidesOpen, setSlidesOpen] = useState(false);
+  const [mediaVersion, setMediaVersion] = useState(0);   // re-reads video jobs after a rebuild starts
+  const [starting, setStarting] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  async function saveTitle(event: FormEvent) {
+    event.preventDefault();
+    const current = data?.lesson;
+    if (!current || titleDraft === null || !titleDraft.trim()) return;
+    setActionError(null); setSaving(true);
+    try {
+      await api.patch(`/lms/admin/lessons/${lessonId}`, {
+        title: titleDraft.trim(), description: current.description,
+        lesson_type: current.lesson_type, estimated_minutes: current.estimated_minutes,
+        objectives: current.objectives, is_published: current.is_published ?? true,
+        completion_rule: current.completion_rule,
+      });
+      setTitleDraft(null);
+      refreshLesson();
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not save the title.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function rebuildVideo() {
+    setActionError(null); setStarting(true);
+    try {
+      await api.post(`/lms/admin/lessons/${lessonId}/video/assemble`);
+      refreshLesson();
+    } catch (err) {
+      setActionError(err instanceof ApiError
+        ? (Object.values(err.errors)[0] || err.message) : 'Could not update the video.');
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  /** After any change: re-read the lesson and its video jobs. */
+  function refreshLesson() {
+    setMediaVersion((v) => v + 1);
+    reload();
+    onChanged();
+  }
+
+  // A queued retry can succeed at any moment: look in now and then.
+  const retrying = Boolean(data?.video_retrying);
+  useEffect(() => {
+    if (!retrying) return;
+    const timer = setInterval(() => reload(), 20000);
+    return () => clearInterval(timer);
+  }, [retrying]); // eslint-disable-line react-hooks/exhaustive-deps
+  // While the video is being updated, keep the lesson current until it is done.
+  const updating = Boolean(data?.video_updating);
+  useEffect(() => {
+    if (!updating) return;
+    const timer = setInterval(() => reload(), 5000);
+    return () => clearInterval(timer);
+  }, [updating]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wasUpdating = useRef(updating);
+  useEffect(() => {
+    if (wasUpdating.current && !updating) { setMediaVersion((v) => v + 1); onChanged(); }
+    wasUpdating.current = updating;
+  }, [updating]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function removeBlock(blockId: number) {
     setActionError(null);
     try {
       await api.del(`/lms/admin/blocks/${blockId}`);
-      reload();
-      onChanged();
+      refreshLesson();
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Could not delete the block.');
     }
@@ -141,24 +213,82 @@ function LessonEditor({ lessonId, onClose, onChanged }: {
   }
 
   const lesson = data?.lesson;
+  const script = lesson?.blocks.find(isScript);
+  // The narration script is listed so it can be edited; the audio clips are not.
+  const shown = (lesson?.blocks ?? []).filter((b) => !isNarration(b));
+  const outdated = data?.video_outdated ?? [];
   return (
-    <Modal title={lesson?.title ?? 'Lesson'} onClose={onClose} wide>
+    <Modal title={lesson?.title ?? 'Lesson'} onClose={() => { if (!editing && !scriptOpen && !slidesOpen) onClose(); }} wide>
       {error && <ErrorMsg text={error} />}
       {loading && !lesson && <Loading />}
       {lesson && (
         <div className="lessoneditor">
           <p className="small muted">
-            {lesson.blocks.length} block{lesson.blocks.length === 1 ? '' : 's'}
+            {shown.length} block{shown.length === 1 ? '' : 's'}
             {' • '}{formatMinutes(lesson.estimated_minutes)}
           </p>
+          {updating && (
+            <div className="rebuildbar rebuildbar--busy" role="status">
+              <Film size={17} />
+              <span>
+                <strong>Updating the video with your changes.</strong> You can carry on or close
+                this window. It takes a few minutes if the narration changed.
+              </span>
+            </div>
+          )}
+          {!updating && (outdated.length > 0 || retrying) && (
+            <div className="rebuildbar" role="status">
+              <AlertTriangle size={17} />
+              <span>
+                {outdated.length > 0 ? (
+                  <><strong>The video doesn&rsquo;t include your latest changes</strong> to the {listOf(outdated)}.</>
+                ) : <strong>The video hasn&rsquo;t been updated yet.</strong>}
+                {retrying && ' It is queued and will be tried again automatically.'}
+              </span>
+              <button type="button" className="btn btn--primary btn--compact" disabled={starting}
+                      onClick={() => void rebuildVideo()}>
+                <Film size={14} /> {starting ? 'Starting...' : 'Update video'}
+              </button>
+            </div>
+          )}
           {actionError && <ErrorMsg text={actionError} />}
-          {lesson.blocks.map((block) => (
+          <form className="titlerow" onSubmit={saveTitle}>
+            <div className="field">
+              <label htmlFor="l-title">Lesson title</label>
+              <input id="l-title" value={titleDraft ?? lesson.title} maxLength={200}
+                     onChange={(e) => setTitleDraft(e.target.value)} />
+            </div>
+            <button type="submit" className="btn btn--primary btn--compact"
+                    disabled={saving || titleDraft === null || !titleDraft.trim() || titleDraft.trim() === lesson.title}>
+              {saving ? 'Saving...' : 'Save title'}
+            </button>
+          </form>
+          <LessonVideoPanel key={mediaVersion} lessonId={lesson.id} blocks={lesson.blocks}
+                            suggestion={suggestion}
+                            onEditSlides={script ? () => setSlidesOpen(true) : undefined}
+                            onChanged={() => { reload(); onChanged(); }} />
+          {!script && (
+            <button type="button" className="btn btn--outline btn--compact narration__add"
+                    onClick={() => setScriptOpen(true)}>
+              <Plus size={14} /> Add narration
+            </button>
+          )}
+          {shown.map((block) => (
             <div key={block.id} className="lessoneditor__block">
               <ReviewableBlock block={block} />
               <div className="lessoneditor__tools">
-                <button className="icon-btn" aria-label="Edit block" onClick={() => setEditing(block)}>
-                  <Pencil size={15} />
-                </button>
+                {script && block.data?.video_source === 'ffmpeg' ? (
+                  // The words on a narrated video are its slides.
+                  <button type="button" className="btn btn--primary btn--compact"
+                          onClick={() => setSlidesOpen(true)}>
+                    <Pencil size={14} /> Edit slides
+                  </button>
+                ) : (
+                  <button className="icon-btn" aria-label={isScript(block) ? 'Edit narration' : 'Edit block'}
+                          onClick={() => (isScript(block) ? setScriptOpen(true) : setEditing(block))}>
+                    <Pencil size={15} />
+                  </button>
+                )}
                 <button className="icon-btn" aria-label="Delete block"
                         onClick={() => void removeBlock(block.id)}>
                   <Trash2 size={15} />
@@ -171,9 +301,16 @@ function LessonEditor({ lessonId, onClose, onChanged }: {
           </button>
         </div>
       )}
+      {scriptOpen && (
+        <NarrationScriptEditor lessonId={lessonId} script={script} onClose={() => setScriptOpen(false)}
+                               onSaved={refreshLesson} />
+      )}
+      {slidesOpen && (
+        <SlidesEditor lessonId={lessonId} onClose={() => setSlidesOpen(false)} onSaved={refreshLesson} />
+      )}
       {editing && (
         <BlockEditor block={editing} onClose={() => setEditing(null)}
-                     onSaved={() => { reload(); onChanged(); }} />
+                     onSaved={refreshLesson} />
       )}
     </Modal>
   );
@@ -189,6 +326,25 @@ export function ContentTab({ course, onChanged }: {
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [videos, setVideos] = useState<string | null>(null);
+  const pictures = usePictureSuggestions(course.id);
+  const anyUpdating = modules.some((m) => m.lessons.some((l) => l.video_updating));
+  useEffect(() => {
+    if (!anyUpdating) return;
+    const timer = setInterval(() => onChanged(), 8000);
+    return () => clearInterval(timer);
+  }, [anyUpdating]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function assembleAll() {
+    setError(null); setVideos('Queuing...');
+    try {
+      const r = await api.post<{ queued: number }>(`/lms/admin/courses/${course.id}/videos/assemble`);
+      setVideos(`${r.queued} narrated video${r.queued === 1 ? '' : 's'} queued. Open a lesson to follow its progress.`);
+    } catch (err) {
+      setVideos(null);
+      setError(err instanceof ApiError ? (Object.values(err.errors)[0] || err.message) : 'Could not queue the videos.');
+    }
+  }
 
   async function addModule(event: FormEvent) {
     event.preventDefault();
@@ -251,9 +407,51 @@ export function ContentTab({ course, onChanged }: {
     }
   }
 
+  function lessonButton(lesson: LessonSummary) {
+    const idea = pictures.ideas.get(lesson.id);
+    return (
+      <button className="lessonlist__item" onClick={() => setOpenLesson(lesson.id)}>
+        <span className="lessonlist__text">
+          <strong>{lesson.title}</strong>
+          <em>
+            {formatMinutes(lesson.estimated_minutes)}
+            {lesson.completion_rule === 'assessment' && ' • assessment required'}
+            {!lesson.is_published && ' • hidden'}
+          </em>
+        </span>
+        {idea && (
+          <span className="status-pill status-pill--sky" title={`${idea.concept}: ${idea.reason}`}>
+            Picture suggested
+          </span>
+        )}
+        {lesson.video_updating ? (
+          <span className="status-pill status-pill--sky">Updating video</span>
+        ) : lesson.video_outdated && (
+          <span className="status-pill status-pill--orange">Video out of date</span>
+        )}
+        {lesson.needs_review && (
+          <span className="status-pill status-pill--amber">Needs review</span>
+        )}
+        <Pencil size={14} />
+      </button>
+    );
+  }
+
   return (
     <>
       {error && <ErrorMsg text={error} />}
+
+      {pictures.error && <ErrorMsg text={pictures.error} />}
+      {modules.length > 0 && (
+        <div className="contentbar contentbar--wrap">
+          <button type="button" className="btn btn--outline btn--compact" onClick={() => void assembleAll()}>
+            <Film size={14} /> Create narrated videos for all lessons
+          </button>
+          <PictureFinderButton active={pictures.active} status={pictures.status}
+                               onStart={() => void pictures.start()} />
+          {videos && <span className="small" role="status">{videos}</span>}
+        </div>
+      )}
 
       {modules.length === 0 && (
         <div className="card empty">
@@ -264,7 +462,40 @@ export function ContentTab({ course, onChanged }: {
         </div>
       )}
 
-      {modules.map((module: ModuleSummary, moduleIndex) => (
+      {modules.map((module: ModuleSummary, moduleIndex) => {
+        // A topic with one lesson of the same name is one thing: show it once.
+        const only = module.lessons.length === 1
+          && module.lessons[0].title.trim() === module.title.trim() ? module.lessons[0] : null;
+        if (only) {
+          return (
+            <section key={module.id} className="card modulecard modulecard--admin modulecard--single">
+              {lessonButton(only)}
+              <div className="modulecard__tools">
+                <button className="icon-btn" aria-label="Add a lesson" title="Add a lesson to this topic"
+                        onClick={() => void addLesson(module.id)}>
+                  <Plus size={15} />
+                </button>
+              <button className="icon-btn" aria-label="Move module up"
+                      disabled={moduleIndex === 0}
+                      onClick={() => void move(modules, moduleIndex, -1,
+                        `/lms/admin/courses/${course.id}/modules/reorder`)}>
+                <ChevronUp size={15} />
+              </button>
+              <button className="icon-btn" aria-label="Move module down"
+                      disabled={moduleIndex === modules.length - 1}
+                      onClick={() => void move(modules, moduleIndex, 1,
+                        `/lms/admin/courses/${course.id}/modules/reorder`)}>
+                <ChevronDown size={15} />
+              </button>
+              <button className="icon-btn" aria-label="Delete module"
+                      onClick={() => void removeModule(module.id)}>
+                <Trash2 size={15} />
+              </button>
+              </div>
+            </section>
+          );
+        }
+        return (
         <section key={module.id} className="card modulecard modulecard--admin">
           <div className="modulecard__head">
             <h3>{module.title}</h3>
@@ -291,20 +522,7 @@ export function ContentTab({ course, onChanged }: {
           <ol className="lessonlist lessonlist--admin">
             {module.lessons.map((lesson, lessonIndex) => (
               <li key={lesson.id}>
-                <button className="lessonlist__item" onClick={() => setOpenLesson(lesson.id)}>
-                  <span className="lessonlist__text">
-                    <strong>{lesson.title}</strong>
-                    <em>
-                      {formatMinutes(lesson.estimated_minutes)}
-                      {lesson.completion_rule === 'assessment' && ' • assessment required'}
-                      {!lesson.is_published && ' • hidden'}
-                    </em>
-                  </span>
-                  {lesson.needs_review && (
-                    <span className="status-pill status-pill--amber">Needs review</span>
-                  )}
-                  <Pencil size={14} />
-                </button>
+                {lessonButton(lesson)}
                 <div className="lessonlist__tools">
                   <button className="icon-btn" aria-label="Move lesson up"
                           disabled={lessonIndex === 0}
@@ -331,7 +549,8 @@ export function ContentTab({ course, onChanged }: {
             <Plus size={14} /> Add a lesson
           </button>
         </section>
-      ))}
+        );
+      })}
 
       {adding ? (
         <form className="card studioform" onSubmit={addModule}>
@@ -354,8 +573,9 @@ export function ContentTab({ course, onChanged }: {
       )}
 
       {openLesson !== null && (
-        <LessonEditor lessonId={openLesson} onClose={() => setOpenLesson(null)}
-                      onChanged={() => onChanged()} />
+        <LessonEditor lessonId={openLesson} suggestion={pictures.ideas.get(openLesson) ?? null}
+                      onClose={() => { setOpenLesson(null); pictures.reload(); }}
+                      onChanged={() => { onChanged(); pictures.reload(); }} />
       )}
     </>
   );

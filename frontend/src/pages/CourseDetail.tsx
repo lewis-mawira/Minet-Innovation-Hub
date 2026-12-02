@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Award, Check, ChevronRight, Circle, Clock, Download, PlayCircle, Sparkles } from 'lucide-react';
+import { Award, Check, ChevronRight, Circle, Clock, Download, PlayCircle } from 'lucide-react';
 import { ApiError, api, useApi } from '../api/client';
 import { formatMinutes, type CourseDetailResponse, type Enrollment } from '../api/lms';
 import { PageHeader } from '../components/PageHeader';
@@ -13,7 +13,7 @@ export function CourseDetail() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const back = { to: '/learn/courses', label: 'Innovation Academy' };
+  const back = { to: '/learn', label: 'Learn & connect' };
   if (error) return <><PageHeader title="Course" back={back} /><ErrorMsg text={error} /></>;
   if (loading || !data) return <><PageHeader title="Course" back={back} /><Loading /></>;
 
@@ -151,13 +151,6 @@ export function CourseDetail() {
               <Link to={`/verify/${certificate.verification_code}`} className="cta cta--caps">
                 Verify this certificate
               </Link>
-            </section>
-          )}
-
-          {course.ai_disclosure && (
-            <section className="card aidisclosure">
-              <Sparkles size={15} />
-              <p className="small muted">{course.ai_disclosure}</p>
             </section>
           )}
         </aside>

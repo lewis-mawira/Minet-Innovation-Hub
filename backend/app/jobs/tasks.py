@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
+from pathlib import PurePath
 
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,7 @@ from .. import config
 from ..importer.maic import MaicFormatError, import_document
 from ..importer.media import Fetched, MediaFetchError
 from ..importer.report import ImportReport
+from ..integrations.material_convert import convert as convert_material
 from ..integrations.openmaic import (OpenMAICAuthError, OpenMAICBusy, OpenMAICClient,
                                      OpenMAICError, OpenMAICNotConfigured)
 from ..lms_models import Course, GenerationJob, MediaAsset, SourceMaterial
@@ -37,6 +39,32 @@ MANUAL_EXPORT_MESSAGE = (
     "automatically, which is expected for this OpenMAIC build: exports are produced "
     "in the browser. Open the classroom, export it, then upload the export file to "
     "this course to finish the import.")
+
+
+def _transient_db_error(exc: Exception) -> bool:
+    """Deadlocks and lock timeouts: MySQL/MariaDB say 'try restarting transaction'."""
+    from sqlalchemy.exc import OperationalError
+    if not isinstance(exc, OperationalError):
+        return False
+    code = getattr(getattr(exc, "orig", None), "args", [None])[0]
+    return code in (1205, 1213)
+
+
+def _retry_import(db: Session, job: GenerationJob, exc: Exception) -> bool:
+    """Resume only the import (never a new, paid generation) after a transient error."""
+    if job.attempt_count + 1 >= job.max_attempts:
+        return False
+    job.attempt_count += 1
+    job.status = "generated"
+    job.step = "import_retry"
+    job.claimed_at = None
+    job.next_poll_at = datetime.now() + timedelta(seconds=20 * job.attempt_count)
+    job.last_error = str(exc)[:2000]
+    job.message = (f"Import paused by a temporary database conflict; retrying "
+                   f"(attempt {job.attempt_count + 1} of {job.max_attempts}).")
+    db.commit()
+    log.warning("Job %s import will retry after a transient database error: %s", job.id, exc)
+    return True
 
 
 def _fail(db: Session, job: GenerationJob, message: str, *, retryable: bool) -> None:
@@ -65,17 +93,28 @@ def _upload_materials(db: Session, job: GenerationJob, client: OpenMAICClient) -
     material_ids: list[str] = []
     materials = [db.get(SourceMaterial, mid) for mid in (job.material_ids or [])]
 
+    readable = client.material_extensions()
     for material in [m for m in materials if m and not m.deleted_at]:
-        if material.openmaic_material_id:
-            material_ids.append(material.openmaic_material_id)
-            continue
         asset = db.get(MediaAsset, material.asset_id)
         if not asset or not storage.exists(asset.storage_key):
             raise OpenMAICError(
                 f"Source material {material.id} is missing from storage.", retryable=False)
-        payload = storage.read_bytes(asset.storage_key)
-        uploaded = client.upload_material(
-            filename=asset.original_filename, mime_type=asset.mime_type, payload=payload)
+        suffix = PurePath(asset.original_filename).suffix.lower()
+        if material.openmaic_material_id and suffix in readable:
+            material_ids.append(material.openmaic_material_id)
+            continue
+        filename, mime, payload = asset.original_filename, asset.mime_type,             storage.read_bytes(asset.storage_key)
+        if suffix not in readable:
+            # OpenMAIC cannot extract this format itself: send Minet's Markdown conversion.
+            converted = convert_material(filename, payload)
+            if converted is None:
+                raise OpenMAICError(
+                    f"{filename}: the AI generator reads {', '.join(sorted(readable))} files "
+                    "and Minet cannot convert this type. Upload a PDF, Word, PowerPoint, "
+                    "Markdown or text version instead.", retryable=False)
+            filename, payload = converted
+            mime = "text/markdown"
+        uploaded = client.upload_material(filename=filename, mime_type=mime, payload=payload)
         material.openmaic_material_id = uploaded.material_id
         material.extraction_status = str(uploaded.extraction)[:40] if uploaded.extraction else None
         material_ids.append(uploaded.material_id)
@@ -100,8 +139,44 @@ def _build_requirement(db: Session, job: GenerationJob) -> str:
     return "\n\n".join(p for p in parts if p)[:6000]
 
 
+def _select_provider(job: GenerationJob, client: OpenMAICClient) -> None:
+    """Point OpenMAIC at this job's provider. Xenova = clear the override, i.e. use
+    OpenMAIC's untouched server default; Gemini = set the llm slot to Gemini."""
+    provider_key = job.ai_provider or "xenova"
+    provider = config.OPENMAIC_PROVIDERS.get(provider_key)
+    client.select_llm(None if provider_key == "xenova" else provider)
+    log.info("Job %s uses OpenMAIC provider %s", job.id, provider_key)
+
+
+def _resume_run(db: Session, job: GenerationJob, client: OpenMAICClient) -> bool:
+    """Carry on with the run this job already has instead of starting again: a paused run
+    keeps every scene it finished. False when there is nothing left to carry on with."""
+    try:
+        view = client.get_job(job.openmaic_job_id)
+        if view.status == "failed":                       # paused at the failed step
+            _select_provider(job, client)                 # OpenMAIC reads it at every step
+            client.retry_run(job.openmaic_job_id)
+    except OpenMAICError as exc:
+        # 409 on a failed run = "this run can no longer be retried": that one is final.
+        if isinstance(exc, OpenMAICBusy) or (exc.retryable and exc.status != 409):
+            raise                                         # try again later; keep the run
+        log.info("Job %s cannot resume run %s, starting a new one: %s",
+                 job.id, job.openmaic_job_id, exc)
+        return False
+    job.status = "processing"
+    job.started_at = datetime.now()
+    job.step = "generating"
+    job.message = "Resuming the generation where it stopped."
+    job.next_poll_at = datetime.now() + timedelta(seconds=config.OPENMAIC_POLL_SECONDS)
+    db.commit()
+    log.info("Job %s resumed OpenMAIC run %s", job.id, job.openmaic_job_id)
+    return True
+
+
 def start_job(db: Session, job: GenerationJob, client: OpenMAICClient) -> None:
     """Upload materials and ask OpenMAIC to start generating."""
+    if job.openmaic_job_id and _resume_run(db, job, client):
+        return
     job.status = "processing"
     job.started_at = job.started_at or datetime.now()
     job.step = "uploading"
@@ -115,6 +190,8 @@ def start_job(db: Session, job: GenerationJob, client: OpenMAICClient) -> None:
     job.progress = 15
     job.message = "Asking OpenMAIC to generate the classroom."
     db.commit()
+
+    _select_provider(job, client)
 
     view = client.start_generation(requirement=_build_requirement(db, job),
                                    material_ids=material_ids)
@@ -156,12 +233,64 @@ def poll_job(db: Session, job: GenerationJob, client: OpenMAICClient) -> None:
     job.openmaic_classroom_id = view.classroom_id
     job.openmaic_url = view.classroom_url
     job.progress = 70
-    job.message = "Generation finished. Importing content."
     if view.warning:
         job.last_error = f"OpenMAIC warning: {view.warning}"
+    if config._flag("AI_OUTPUT_REVIEW", True):
+        # Slides are drafted for each topic, then the administrator reviews it all before
+        # anything is split into lessons or recorded.
+        job.step = "drafting_slides"
+        job.message = "Preparing the slides."
+        job.next_poll_at = None
+        db.commit()
+        log.info("Job %s generated classroom %s; drafting slides for review", job.id, view.classroom_id)
+        return
+    job.message = "Generation finished. Importing content."
     db.commit()
     log.info("Job %s generated classroom %s", job.id, view.classroom_id)
     import_job(db, job, client)
+
+
+def _ready_for_review(db: Session, job: GenerationJob) -> None:
+    job.step = "awaiting_approval"
+    job.progress = 70
+    job.message = "The AI has finished. Read its output, then create the lessons."
+    job.next_poll_at = None
+    job.claimed_at = None
+    db.commit()
+
+
+def draft_review(db: Session, job: GenerationJob, client: OpenMAICClient) -> None:
+    """Draft the slides of the next topic that has none, so the administrator can review
+    them. Never blocks the review: whatever cannot be drafted shows as plain slides."""
+    from ..importer.maic import extract_document, scene_paragraphs
+    from ..importer.report import ImportReport
+    from ..media import deck
+    try:
+        extracted = extract_document(client.fetch_classroom_document(job.openmaic_classroom_id),
+                                     ImportReport())
+    except Exception:  # noqa: BLE001
+        log.exception("Job %s: could not read the output to draft slides", job.id)
+        return _ready_for_review(db, job)
+    topics = dict((job.review or {}).get("topics") or {})
+    todo = [n for n in range(1, len(extracted.scenes) + 1) if str(n) not in topics]
+    if not todo:
+        return _ready_for_review(db, job)
+    number = todo[0]
+    scene = extracted.scenes[number - 1]
+    paragraphs = scene_paragraphs(scene)
+    try:
+        topics[str(number)] = deck.draft_topic(scene.title, paragraphs, scene.blocks)
+    except Exception:  # noqa: BLE001
+        log.exception("Job %s: slides for topic %s", job.id, number)
+        topics[str(number)] = [deck.basic_slide(p, scene.title) for p in paragraphs]
+    job.review = {"topics": topics}
+    job.progress = 70 + int(25 * len(topics) / max(1, len(extracted.scenes)))
+    job.message = f"Preparing the slides ({len(topics)} of {len(extracted.scenes)})."
+    job.next_poll_at = None
+    job.claimed_at = None
+    db.commit()
+    if len(topics) >= len(extracted.scenes):
+        _ready_for_review(db, job)
 
 
 def import_job(db: Session, job: GenerationJob, client: OpenMAICClient) -> None:
@@ -210,7 +339,7 @@ def import_job(db: Session, job: GenerationJob, client: OpenMAICClient) -> None:
     try:
         import_document(db, course, document, source=asset_source,
                         uploaded_by_id=job.requested_by_id, report=report,
-                        origin="openmaic_api")
+                        origin="openmaic_api", plan=job.plan)
     except MaicFormatError as exc:
         db.rollback()
         log.warning("Job %s: the document was not in a recognised shape: %s", job.id, exc)
@@ -228,6 +357,8 @@ def import_job(db: Session, job: GenerationJob, client: OpenMAICClient) -> None:
         return
     except Exception as exc:  # noqa: BLE001 - never leave a job in limbo
         db.rollback()
+        if _transient_db_error(exc) and _retry_import(db, job, exc):
+            return
         log.exception("Job %s import failed", job.id)
         _fail(db, job, f"The generated content could not be imported: {exc}", retryable=False)
         return
@@ -263,6 +394,46 @@ def import_job(db: Session, job: GenerationJob, client: OpenMAICClient) -> None:
     job.finished_at = datetime.now()
     db.commit()
     log.info("Job %s imported: %s", job.id, job.message)
+    _queue_quiz_check(db, course, job.requested_by_id)
+    _queue_lesson_videos(db, course, job.requested_by_id)
+
+
+def _queue_quiz_check(db: Session, course: Course, user_id) -> None:
+    """Check the AI quiz against the source documents. Best effort, like the videos."""
+    if not config._flag("QUIZ_CHECK_ENABLED", True):
+        return
+    try:
+        from sqlalchemy import select as _select
+        from ..lms_models import Assessment
+        from ..media import jobs as media_jobs
+        from ..quality import llm
+        if llm.configured() and db.scalar(_select(Assessment.id).where(
+                Assessment.course_id == course.id).limit(1)):
+            media_jobs.request_quiz_check(db, course.id, user_id)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        log.exception("Could not queue the quiz check for course %s", course.id)
+
+
+def _queue_lesson_videos(db: Session, course: Course, user_id) -> None:
+    """Every AI-generated course gets a free narrated video per lesson (FFmpeg, low
+    priority). Best effort: a failure here never affects the imported course."""
+    if not config._flag("AUTO_ASSEMBLE_VIDEOS", True):
+        return
+    try:
+        from sqlalchemy import select as _select
+        from ..lms_models import CourseModule, Lesson
+        from ..media import jobs as media_jobs, probe
+        if not probe.available():
+            return
+        lessons = db.scalars(_select(Lesson).join(CourseModule, CourseModule.id == Lesson.module_id)
+                             .where(CourseModule.course_id == course.id))
+        queued = [media_jobs.request_rebuild(db, lesson, user_id, wait=True)
+                  for lesson in list(lessons)]
+        log.info("Queued %s lesson videos for course %s", len(queued), course.id)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        log.exception("Could not queue lesson videos for course %s", course.id)
 
 
 def advance(db: Session, job: GenerationJob) -> None:
@@ -275,7 +446,9 @@ def advance(db: Session, job: GenerationJob) -> None:
             poll_job(db, job, client)
         elif job.status == "processing":
             start_job(db, job, client)
-        elif job.status == "generated" and job.step != "awaiting_export":
+        elif job.status == "generated" and job.step == "drafting_slides":
+            draft_review(db, job, client)
+        elif job.status == "generated" and job.step not in ("awaiting_export", "awaiting_approval"):
             import_job(db, job, client)
     except OpenMAICBusy as exc:
         # Not the job's fault: wait and try again without burning an attempt.

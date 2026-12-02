@@ -1,127 +1,156 @@
 # Minet Innovation Hub
 
-React + FastAPI + MySQL. Runs locally, same pattern as the other Minet local stacks.
-All content is illustrative dummy data. People sign in with an email and password; an Innovation admin creates the accounts.
+An innovation hub with an AI-assisted learning platform. Administrators generate a course from their
+documents, review and edit what the AI wrote slide by slide, and Minet turns it into narrated lessons.
+Colleagues learn from the finished videos, take quizzes and earn certificates.
 
-The product has three parts that share one sign-in:
-- **Innovation Hub**: challenges, ideas and experiments, learning paths, community, knowledge and impact, leaderboards.
-- **Innovation Academy**: courses with lessons, assessments and certificates, plus an AI Course Studio for authoring (OpenMAIC is optional).
-- **Admin console**: users, an activity log, all ideas, and learning analytics, shown according to role.
+React + FastAPI + MariaDB/MySQL. Content in the hub itself (challenges, ideas, leaderboard) is illustrative sample data.
+
+> **There is no login.** The app runs as one fixed user (Alex Mwangi) who can do everything, including administration.
+> Anyone who can reach the site is an administrator. Put sign-in in front of it before it is reachable by anyone
+> you do not trust (see *Hosting*).
+
+## How the pieces fit
+
+```
+Browser ──► Minet API (FastAPI, port 8000) ──► MariaDB / MySQL
+              │  also serves the built website
+              │
+   Worker ────┴──► OpenMAIC (port 3000, private)  ──► PostgreSQL     writes the course
+   (same code)  ├─► Voice (Kokoro, port 8880, private)               records the narration
+                └─► FFmpeg                                           builds the lesson videos
+              files: backend/var/storage (uploads, pictures, audio, videos)
+```
+
+The **API** answers the browser. The **worker** does the slow jobs in the background: generating courses,
+recording narration, building videos, sending reminders. **Both must be running**: without the worker nothing is
+generated or recorded, and videos are never updated.
+
+| Part | Where | Required |
+|---|---|---|
+| Minet API and worker | `backend/` | yes |
+| Website | `frontend/` | yes |
+| MariaDB 10.4+ or MySQL 8+ | install separately | yes |
+| FFmpeg and FFprobe | install separately, on the PATH | for lesson videos |
+| Narration voice (Kokoro) | `voice/` | for narration |
+| OpenMAIC + PostgreSQL 16 | a separate project, not in this repository | for AI course generation |
+
+Minet only talks to OpenMAIC over HTTP (`OPENMAIC_BASE_URL`) and to the voice over HTTP (`KOKORO_URL`). Keep both on
+127.0.0.1. Courses can also be built without them: lessons can be written by hand, and an OpenMAIC export archive can be imported.
 
 ## Requirements
-- Python 3.11 or newer
-- Node 20 or newer
-- MySQL 9.7 running locally (8.x also works)
 
-## First run (Windows)
+- Python 3.11 or newer, Node 20 or newer
+- MariaDB or MySQL running, with an account that can create a database
+- FFmpeg (`ffmpeg` and `ffprobe` on the PATH, or set `FFMPEG_PATH` and `FFPROBE_PATH`)
+
+## First run (development, Windows)
+
 1. **Backend**
    ```
    cd backend
    python -m venv .venv
    .venv\Scripts\activate
    pip install -r requirements.txt
-   copy .env.example .env          (then put your MySQL password in .env)
-   python init_db.py               (creates the innovation_hub database, tables, dummy data and the demo accounts)
+   copy .env.example .env            (then put your database password in .env)
+   python init_db.py                 (creates the database, tables and sample data)
    uvicorn app.main:app --reload --port 8000
    ```
-2. **Frontend** (second terminal)
-   ```
-   cd frontend
-   npm install
-   npm run dev
-   ```
-3. Open http://localhost:5173 and sign in:
+2. **Worker** (second terminal, same folder, same environment): `python -m app.jobs.worker`
+3. **Website** (third terminal): `cd frontend`, `npm install`, `npm run dev`
+4. Open http://localhost:5173
 
-| Account | Email | Password | Role |
-|---|---|---|---|
-| Admin | `admin@example.com` | `Admin2026Minet` | Innovation admin (must set a new password at first sign-in) |
-| Learner | `alex.mwangi@example.com` | `Innovate2026` | Employee |
-| Course author | `peter.mutua@example.com` | `Innovate2026` | Course author |
-| Learning admin | `amina.hassan@example.com` | `Innovate2026` | Learning admin |
+`start-backend.bat` and `start-frontend.bat` do steps 1 and 3.
 
-Every other seeded colleague is an Employee with the same password. Change these defaults with `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `DEMO_USER_PASSWORD` in `.env` before running `init_db.py`, and never share a demo with the defaults.
+## Optional services
 
-`start-backend.bat` and `start-frontend.bat` do the same steps.
+**Narration voice.** Follow `voice/README.md` (a few commands and a 350 MB model download). Then
+`KOKORO_URL=http://127.0.0.1:8880/v1` in `.env` (already the default). `KOKORO_VOICE` sets the default narrator;
+administrators can pick another voice per course on the course's *Details* tab.
 
-## Everyday commands
-| Task | Command (in `backend`) |
+**AI course generation (OpenMAIC).** A separate project, installed next to this one with its own PostgreSQL. The full
+steps, configuration templates and the exact version are in [`deploy/OPENMAIC.md`](deploy/OPENMAIC.md). Then set
+`OPENMAIC_BASE_URL=http://127.0.0.1:3000` in `.env`. Course generation shows as unavailable in the studio until this is set.
+
+## Configuration
+
+All settings live in `backend/.env` (copy `backend/.env.example`, which documents every one). Never commit `.env`
+and never share it: it holds passwords and API keys. The main groups:
+
+| Group | Settings |
 |---|---|
-| Reset the dummy data to the original state | `python init_db.py --reset` |
-| Run all backend tests | `pytest -q` (needs the database seeded; 5 live OpenMAIC tests skip unless configured) |
-| Apply schema changes to an existing database | `alembic upgrade head` |
-| Create or reset an Innovation admin on an upgraded database | `python create_admin.py you@example.com "Your Name"` |
-| API docs | http://localhost:8000/docs |
-| Regenerate `schema.sql` | `python export_schema.py` |
+| Database | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` |
+| Site address | `APP_BASE_URL` (used in emails and allowed to call the API), `CORS_ORIGINS`, `SERVE_FRONTEND` |
+| Files | `STORAGE_ROOT`, `MAX_UPLOAD_BYTES` |
+| AI generation | `OPENMAIC_*`, `XENOVA_ENABLED`, `GEMINI_ENABLED` |
+| Videos and voice | `FFMPEG_PATH`, `FFPROBE_PATH`, `KOKORO_URL`, `KOKORO_VOICE`, `AUTO_ASSEMBLE_VIDEOS`, `AUTO_REBUILD_VIDEOS`, `AI_OUTPUT_REVIEW` |
+| Review model and pictures | `REVIEW_AI_*`, `GEMINI_IMAGE_*` (paid image generation is off until enabled) |
+| Email | `EMAIL_PROVIDER`, `SMTP_*`, `EMAIL_FROM`, `EMAIL_REDIRECT_TO` |
 
-The tests add and remove a few rows. Run `python init_db.py --reset` afterwards if you want a clean demo.
+## Database and migrations
 
-## What is in the Hub
-Six screens matching the wireframe, plus the pages the wireframe did not design.
+- **A new database:** `python init_db.py` creates it, adds the sample data and marks it as up to date.
+  `python init_db.py --reset` wipes it and starts again.
+- **An existing database after an update:** `alembic upgrade head` (in `backend`). Run it every time you pull new code.
 
-| Screen | What works |
-|---|---|
-| Home | Personal dashboard from the database, Learning and Ideas submitted leaderboard tabs, links to every area |
-| Full leaderboard (`/leaderboard`) | Both rankings, your row highlighted |
-| Explore challenges | Search plus Source, Horizon and Innovation type filters, empty state |
-| Challenge detail (`/explore/:id`) | Background, success, your linked ideas, "Submit an idea for this challenge" |
-| Submit an idea | Validation, save draft, resume draft, submit, reference ID, linked challenge |
-| My ideas & experiments | Open record changes the selected initiative, drafts can be resumed, edit and resubmit when clarification is needed |
-| Learn & connect | Continue learning, recommended paths, mentor request (saved), join or leave the community |
-| Learning path (`/learn/paths/:id`) | Mark modules complete, progress feeds Home, Learn and the leaderboard |
-| Knowledge & impact | Impact matrix; a benefit shows Validated only if evidence, owner and period all exist (backend rule) |
-| Knowledge library (`/knowledge/library/:slug`) | Four sections with sample items |
-| Help | Short FAQ |
+## Hosting
 
-The top search box searches challenges, your ideas and experiments, learning paths and the library.
+1. Install the requirements above and start MariaDB.
+2. `backend`: create the environment, `pip install -r requirements.txt`, create `.env`, run `python init_db.py` once.
+3. Build the website: `cd frontend`, `npm ci`, `npm run build`. This creates `frontend/dist`.
+4. Set up the voice (`voice/README.md`) and OpenMAIC (`deploy/OPENMAIC.md`) if you use them.
+5. Start everything: `powershell -ExecutionPolicy Bypass -File deploy\start-stack.ps1 -OpenMaicDir <folder> -PostgresHome <folder>`.
+   It starts the database, PostgreSQL, voice, OpenMAIC, the API and the worker, skipping anything already running
+   (details at the top of the script). The API runs without `--reload` and also serves the built website, so no separate
+   web server is needed for the pages.
+6. Put an HTTPS reverse proxy (IIS, nginx, Apache) in front of port 8000 and set `APP_BASE_URL` to the public address.
+7. Make step 5 run when the machine starts (a Task Scheduler task, described at the top of the script), so the API and the
+   worker are always up.
 
-Wireframe consistency is enforced by the smoke tests: 40% progress, 18 Nov decision, 2 experiments, 3 next actions, Rank 8 on both leaderboards, 86 / 12 / 4 illustrative activity, NOT VALIDATED status.
+Before real use:
 
-## Layout
+- **Sign-in.** Add it. As built, there is none.
+- **Secrets.** Create new keys for the server; do not reuse development ones. Never share a filled-in `.env`.
+- **Backups.** `python backup.py` (in `backend`) saves the database and every uploaded or generated file into one folder.
+  Run it on a schedule and copy the folder off the machine. The git repository contains neither.
+- **Sample data.** `init_db.py` adds illustrative challenges and ideas; remove or replace them for real use.
+
+### Moving existing courses to the server
+
+The courses, videos and uploads live in the database and in `backend/var/storage`, not in git.
+
+1. On the old machine: `python backup.py` and copy the whole `minet-<date>` folder it creates.
+2. On the new machine, after the setup above but with the API and worker stopped:
+   `python restore.py <that folder> --yes` (this replaces the data there, then updates the database to the latest version).
+3. Start the API and the worker.
+
+Or skip this and regenerate the courses on the server.
+
+## Lesson videos
+
+Each narrated lesson is built from its slides and narration with FFmpeg: one slide per narration passage, timed to
+the audio, with captions and chapters. Slides use the Inter font bundled in `backend/app/media/fonts/`, so a video
+looks the same on any operating system. Videos update themselves when the lesson's text, slides, pictures or
+narration change, and failed updates are retried in the background.
+
+## Tests
+
 ```
-backend/   FastAPI app (app/), seed.py, init_db.py, schema.sql, tests/
-frontend/  React + TypeScript + Vite (src/pages, src/components, src/styles)
-reference/ Wireframe PNGs, Figma CSS export, supplied logo
-docs/      Plans and design notes (if present)
+cd backend
+pytest -q
 ```
 
-## Database
-`innovation_hub` on your local MySQL. Tables are created from `backend/app/models.py`; `backend/schema.sql` is generated DDL for reference.
-Settings are in `backend/.env`. MySQL 9 uses `caching_sha2_password`, which PyMySQL handles through the `cryptography` package (already in requirements).
+The tests use their own database (`innovation_hub_test`, created with `DB_NAME=innovation_hub_test python init_db.py`),
+never call paid services and never reach a real voice or AI server.
 
-## Roles and access
-Four roles, each a superset of the one before. Permissions are enforced on the server (`backend/app/security.py`); the interface only hides what you cannot use.
+## Folders
 
-| Role | Can do |
+| Folder | What is in it |
 |---|---|
-| Employee | Use the Innovation Hub, take Academy courses and assessments, earn certificates |
-| Course author | Also create and edit courses, upload materials, generate with AI, import exports |
-| Learning admin | Also publish and archive courses, issue and revoke certificates, see learning analytics |
-| Innovation admin | Everything, including users, the activity log and all ideas |
-
-- Passwords are hashed with PBKDF2. Five wrong attempts lock the account for 15 minutes. Sessions last 12 hours (`SESSION_HOURS`). Set `COOKIE_SECURE=true` once the site is served over HTTPS.
-- New accounts and password resets give a temporary password, shown once, that must be changed at first sign-in.
-- Every route requires sign-in except health, sign-in and certificate verification (`/verify/<code>`), which is public on purpose. A test fails if a new route is left unprotected.
-- The activity log records sign-ins, ideas, learning, Academy activity (enrolment, lessons, assessments, certificates) and every admin action. It never records passwords.
-- Innovation admins are not ranked on the leaderboards.
-
-## Using a database from an earlier version
-Give each copy of the app its own database (`DB_NAME` in `backend/.env`). Two versions sharing one database is the usual cause of "I signed in but cannot see the admin console" or an Academy page that errors.
-
-- **Database from the earlier admin-console version (V2) or another older copy:** run `python init_db.py` without `--reset`. It converts the old `admin`/`user` roles, widens `users.role`, adds any missing Academy tables, then compares the schema with the application. Only if they match does it mark the database as up to date. If it lists differences it leaves the database alone: back it up, then use a new `DB_NAME` or `python init_db.py --reset` (erases everything).
-- **Database managed with Alembic:** `alembic upgrade head`. Existing people have no password afterwards, so run `python create_admin.py you@example.com` once, then reset passwords from the console.
-- The API logs a warning at startup if any account has a role that gives it no permissions.
-- Do not run the older V2 code against a database this version has used; its `--reset` cannot drop the Academy tables.
-- Passwords with symbols (for example `CIA2026!!`) work in `.env`; they are URL-encoded for you.
-
-## Assets and design notes
-- Images are placeholders. The Minet and Centre for Innovation and Analytics logo is `frontend/src/assets/minet-logo-stacked.png`, used on the sidebar, sign-in and certificate verification pages.
-- Colours, type and spacing come from the Figma CSS export (see `frontend/src/styles/tokens.css`). Styling is plain CSS (`styles/app.css`) rather than CSS Modules.
-- Inter is bundled with the app, so it works offline.
-- No em dashes in the interface copy.
-
-## Known limits
-- Designed desktop first; navigation collapses behind a menu button on small screens.
-- Submitted ideas are locked; only drafts and "Needs clarification" ideas can be edited.
-- Leaderboards count all-time dummy data under the "This quarter" label, as the wireframe does with "Sample rankings".
-- The Innovation Hub's "next review 18 Nov" date is fixed by the wireframe and is now in the past in the demo data.
-- Built and tested against MySQL 8.0 and MariaDB 10.11. It uses standard SQL and no MySQL 9 specific features, but please run `pytest -q` on your 9.7 instance to confirm.
+| `backend/app` | API, importer, video and narration code, background worker |
+| `backend/migrations` | database migrations (Alembic) |
+| `backend/backup.py`, `backend/restore.py` | back up and restore the database and files |
+| `backend/tests` | automated tests |
+| `frontend/src` | the website |
+| `voice/` | the narration voice server |
+| `deploy/` | start-up script and OpenMAIC setup (guide and configuration templates) |

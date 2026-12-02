@@ -1,5 +1,6 @@
 import { AlertTriangle, ExternalLink, FileText, Lightbulb, StickyNote } from 'lucide-react';
 import type { ContentBlock } from '../../api/lms';
+import { VideoPlayer, type Chapter } from './VideoPlayer';
 
 /** Content is sanitised on the server at import time; this is the second layer. */
 function Html({ html }: { html: string }) {
@@ -12,6 +13,20 @@ function str(value: unknown): string {
 
 function strList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/** A video block as the Minet player, with its chapters and captions. */
+export function LessonVideo({ block, onEnded, theater, onTheater }: {
+  block: ContentBlock; onEnded?: (autoplay: boolean) => void; theater?: boolean; onTheater?: () => void;
+}) {
+  const data = block.data || {};
+  return (
+    <VideoPlayer key={str(data.src)} src={str(data.src)} captions={str(data.captions_src) || undefined}
+                 chapters={Array.isArray(data.chapters) ? (data.chapters as Chapter[]) : undefined}
+                 duration={typeof data.duration === 'number' ? data.duration : undefined}
+                 title={block.title || 'Lesson video'}
+                 onEnded={onEnded} theater={theater} onTheater={onTheater} />
+  );
 }
 
 export function BlockRenderer({ block }: { block: ContentBlock }) {
@@ -54,9 +69,8 @@ export function BlockRenderer({ block }: { block: ContentBlock }) {
 
     case 'video':
       return (
-        <div className="block block--media">
-          {block.title && <h3 className="block__title">{block.title}</h3>}
-          {src ? <video controls preload="metadata" src={src} playsInline />
+        <div className="block block--video">
+          {src ? <LessonVideo block={block} />
             : <p className="muted small">This video is not available.</p>}
         </div>
       );

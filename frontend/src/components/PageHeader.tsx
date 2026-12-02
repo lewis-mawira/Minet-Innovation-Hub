@@ -3,6 +3,7 @@ import { ChevronLeft, Menu } from 'lucide-react';
 import { AccountMenu } from './AccountMenu';
 import { useMobileNav } from './Layout';
 import { SearchBox } from './SearchBox';
+import { NotificationBell } from './engagement/NotificationBell';
 
 export function PageHeader({ title, subtitle, back }: { title: string; subtitle?: string; back?: { to: string; label: string } }) {
   const { toggle } = useMobileNav();
@@ -20,6 +21,7 @@ export function PageHeader({ title, subtitle, back }: { title: string; subtitle?
       </div>
       <div className="topbar__tools">
         <SearchBox />
+        <NotificationBell />
         <Link to="/help" className="toolbar-link">Help</Link>
         <span className="dot" aria-hidden="true" />
         <AccountMenu />

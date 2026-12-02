@@ -9,6 +9,7 @@ import './styles/app.css';
 import './styles/lms.css';
 import './styles/admin.css';
 import './styles/sidebar.css';
+import './styles/engagement.css';
 import { App } from './App';
 import { AppProvider } from './state/AppContext';
 import { VerifyCertificate } from './pages/VerifyCertificate';

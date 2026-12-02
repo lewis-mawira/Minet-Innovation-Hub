@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import mimetypes
 from datetime import datetime
+from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -21,16 +22,19 @@ from ..activity import record
 from ..db import get_db
 from ..importer.archive import ArchiveError, validate_upload_size
 from ..importer.mapper import import_archive
+from ..importer.maic import PlanError, apply_plan, extract_document, preview_document
 from ..importer.report import ImportReport
 from ..importer.sanitize import sanitize_html, sanitizer_available
 from ..integrations.openmaic import (OpenMAICClient, material_extension_supported)
 from ..lms_models import (JOB_ACTIVE_STATUSES, Assessment, AssessmentQuestion, ContentBlock,
-                          Course, CourseModule, GenerationJob, Lesson, MediaAsset,
+                          Course, CourseModule, GenerationJob, Lesson, MediaAsset, MediaJob,
                           SourceMaterial)
 from ..lms_serializers import (asset_brief, course_admin_payload, job_payload,
                                material_payload, module_payload, lesson_payload,
                                assessment_payload)
-from ..lms_services import (job_fingerprint, recalculate_course_duration, unique_slug)
+from ..media import jobs as media
+from ..lms_services import (job_fingerprint, recalculate_course_duration, refresh_durations,
+                            unique_slug)
 from ..security import require_permission
 from ..storage import get_storage, sanitize_filename
 
@@ -237,6 +241,14 @@ def get_course(course_id: int, db: Session = Depends(get_db),
             .join(CourseModule, Lesson.module_id == CourseModule.id)
             .where(CourseModule.course_id == course.id, ContentBlock.needs_review.is_(True))) or 0,
     }
+    from ..media import freshness, jobs as media_jobs
+    lessons = [lesson for module in course.modules for lesson in module.lessons]
+    outdated = {lesson.id for lesson in lessons if freshness.for_lesson(db, lesson)}
+    updating = media_jobs.is_updating(db, [lesson.id for lesson in lessons])
+    for module in payload.get("modules", []):
+        for item in module["lessons"]:
+            item["video_outdated"] = item["id"] in outdated
+            item["video_updating"] = item["id"] in updating
     return payload
 
 
@@ -311,6 +323,16 @@ def publish_course(course_id: int, payload: PublishIn, request: Request, db: Ses
                  .where(GenerationJob.course_id == course.id,
                         GenerationJob.status.in_(JOB_ACTIVE_STATUSES))):
         errors["generation"] = "A generation job is still running for this course."
+    from ..quality.quiz_check import blocking_questions
+    flagged = blocking_questions(db, course.id)
+    if flagged:
+        errors["quiz"] = (
+            f"{len(flagged)} quiz answer{'s' if len(flagged) != 1 else ''} did not match your "
+            "documents. Fix or confirm them in the Assessment tab.")
+    elif db.scalar(select(func.count()).select_from(MediaJob).where(
+            MediaJob.course_id == course.id, MediaJob.kind == "quiz_check",
+            MediaJob.status.in_(("queued", "processing")))):
+        errors["quiz"] = "The quiz answers are still being checked against your documents."
     broken = [b for b in db.scalars(
         select(ContentBlock).join(Lesson, ContentBlock.lesson_id == Lesson.id)
         .join(CourseModule, Lesson.module_id == CourseModule.id)
@@ -454,15 +476,28 @@ def get_lesson(lesson_id: int, db: Session = Depends(get_db),
     """A lesson with its blocks, regardless of publication state."""
     lesson = _lesson(db, lesson_id)
     module = _module(db, lesson.module_id)
+    from ..media import freshness, jobs as media_jobs
     return {"lesson": lesson_payload(lesson, blocks=True, for_admin=True),
+            "video_outdated": freshness.for_lesson(db, lesson),
+            "video_updating": bool(media_jobs.is_updating(db, [lesson.id])),
+            "video_retrying": bool(media_jobs.is_retrying(db, [lesson.id])),
             "module": {"id": module.id, "title": module.title},
             "course_id": module.course_id}
 
 
+def _refresh_video(db: Session, lesson_id: int, user_id: int) -> None:
+    """Keep the lesson video in step with an edit."""
+    from ..media import jobs as media_jobs
+    lesson = db.get(Lesson, lesson_id)
+    if lesson:
+        media_jobs.auto_rebuild(db, lesson, user_id)
+
+
 @router.patch("/lessons/{lesson_id}")
 def update_lesson(lesson_id: int, payload: LessonIn, db: Session = Depends(get_db),
-                  _=Depends(require_permission("course:edit"))):
+                  user=Depends(require_permission("course:edit"))):
     lesson = _lesson(db, lesson_id)
+    old_title = lesson.title
     lesson.title = payload.title.strip()
     lesson.description = payload.description
     lesson.lesson_type = payload.lesson_type
@@ -472,7 +507,15 @@ def update_lesson(lesson_id: int, payload: LessonIn, db: Session = Depends(get_d
     lesson.completion_rule = payload.completion_rule
     if payload.needs_review is not None:
         lesson.needs_review = payload.needs_review
+    renamed = lesson.title != old_title
+    if renamed:
+        # An imported course has one module per topic, named after its lesson.
+        module = db.get(CourseModule, lesson.module_id)
+        siblings = db.scalar(select(func.count(Lesson.id)).where(Lesson.module_id == module.id))
+        if siblings == 1 and module.title == old_title:
+            module.title = lesson.title
     db.commit()
+    _refresh_video(db, lesson.id, user.id)
     return lesson_payload(lesson, blocks=True, for_admin=True)
 
 
@@ -528,7 +571,7 @@ def create_block(lesson_id: int, payload: BlockIn, db: Session = Depends(get_db)
 
 @router.patch("/blocks/{block_id}")
 def update_block(block_id: int, payload: BlockIn, db: Session = Depends(get_db),
-                 _=Depends(require_permission("course:edit"))):
+                 user=Depends(require_permission("course:edit"))):
     block = db.get(ContentBlock, block_id)
     if not block:
         raise HTTPException(404, "Content block not found")
@@ -541,17 +584,29 @@ def update_block(block_id: int, payload: BlockIn, db: Session = Depends(get_db),
         if not payload.needs_review:
             block.import_note = None
     db.commit()
+    _refresh_video(db, block.lesson_id, user.id)
     return {"id": block.id}
 
 
 @router.delete("/blocks/{block_id}", status_code=204)
 def delete_block(block_id: int, db: Session = Depends(get_db),
-                 _=Depends(require_permission("course:edit"))):
+                 user=Depends(require_permission("course:edit"))):
     block = db.get(ContentBlock, block_id)
     if not block:
         raise HTTPException(404, "Content block not found")
+    from ..media import narration
+    siblings = narration.lesson_blocks(db, block.lesson_id)
+    script = narration.script_block(siblings)
+    if script is not None and script.id == block.id:
+        # Without its script the hidden narration audio could not be edited or captioned.
+        for clip in (b for b in siblings if narration.is_clip(b)):
+            db.delete(clip)
+    lesson_id, was_video = block.lesson_id, block.block_type == "video"
     db.delete(block)
+    refresh_durations(db, db.get(Lesson, lesson_id))
     db.commit()
+    if not was_video:
+        _refresh_video(db, lesson_id, user.id)
 
 
 @router.post("/lessons/{lesson_id}/blocks/reorder")
@@ -579,8 +634,8 @@ def upload_material(course_id: int, request: Request, file: UploadFile = File(..
     filename = sanitize_filename(file.filename or "material")
     if not material_extension_supported(filename):
         raise _invalid({"file": (
-            "OpenMAIC does not accept this file type. Supported: PDF, PPTX, DOCX, XLSX, "
-            "PNG, JPEG, WEBP, TXT, MD, CSV, MP4, MOV, WEBM, MP3, WAV, M4A, AAC.")})
+            "This file type cannot be used for AI generation. Supported: PDF, Word, "
+            "PowerPoint, Markdown, TXT and CSV.")})
     storage = get_storage()
     try:
         stored = storage.save_stream(f"courses/{course.id}/materials", filename, file.file)
@@ -639,6 +694,8 @@ def delete_material(material_id: int, request: Request, db: Session = Depends(ge
 class GenerateIn(BaseModel):
     instructions: str = Field(min_length=10, max_length=4000)
     material_ids: list[int] = Field(default_factory=list)
+    # Which of OpenMAIC's providers to use; defaults to the configured default (Xenova).
+    ai_provider: Optional[str] = Field(None, max_length=20)
 
 
 @router.post("/courses/{course_id}/generate", status_code=202)
@@ -647,8 +704,7 @@ def start_generation(course_id: int, payload: GenerateIn, request: Request, db: 
     course = _course(db, course_id)
     if not config.openmaic_configured():
         raise HTTPException(503, (
-            "OpenMAIC is not configured. Set OPENMAIC_BASE_URL (and OPENMAIC_COOKIE) in "
-            "backend/.env, then try again."))
+            "AI generation is not set up on this server."))
 
     materials = list(db.scalars(select(SourceMaterial).where(
         SourceMaterial.id.in_(payload.material_ids or [-1]),
@@ -661,8 +717,15 @@ def start_generation(course_id: int, payload: GenerateIn, request: Request, db: 
     if blocked:
         raise _invalid({"material_ids": (
             f"{len(blocked)} material(s) are classified confidential. Confidential "
-            "documents are not sent to an external AI provider. Reclassify them or "
-            "configure a self-hosted model in OpenMAIC.")})
+            "documents are not sent to an external AI provider. Reclassify them to use "
+            "them for AI generation.")})
+
+    provider_key = payload.ai_provider or config.OPENMAIC_DEFAULT_PROVIDER
+    provider = config.OPENMAIC_PROVIDERS.get(provider_key)
+    if not provider:
+        raise _invalid({"ai_provider": "Unknown AI provider."})
+    if not provider["enabled"]:
+        raise _invalid({"ai_provider": f"{provider['label']} is not enabled on this server."})
 
     fingerprint = job_fingerprint(course_id=course.id, instructions=payload.instructions,
                                   material_ids=[m.id for m in materials])
@@ -681,7 +744,7 @@ def start_generation(course_id: int, payload: GenerateIn, request: Request, db: 
         course_id=course.id, requested_by_id=user.id,
         instructions=payload.instructions.strip(),
         material_ids=[m.id for m in materials],
-        fingerprint=fingerprint, status="queued",
+        fingerprint=fingerprint, status="queued", ai_provider=provider_key,
         message="Queued. Waiting for a generation slot."
         if active >= config.OPENMAIC_MAX_ACTIVE_RUNS else "Queued.")
     db.add(job)
@@ -721,6 +784,103 @@ def get_job(job_id: int, db: Session = Depends(get_db),
     return job_payload(job)
 
 
+@router.get("/generation-jobs/{job_id}/output")
+def job_output(job_id: int, db: Session = Depends(get_db),
+               _=Depends(require_permission("course:generate"))):
+    """What the AI wrote, as plain text, before it is turned into lessons."""
+    job = db.get(GenerationJob, job_id)
+    if not job:
+        raise HTTPException(404, "Generation job not found")
+    if not job.openmaic_classroom_id:
+        raise HTTPException(409, "The AI has not finished writing yet.")
+    try:
+        document = OpenMAICClient().fetch_classroom_document(job.openmaic_classroom_id)
+        course = db.get(Course, job.course_id)
+        return {**preview_document(document, job.review),
+                "course_title": course.title if course else ""}
+    except Exception:  # noqa: BLE001
+        log.exception("Could not read the AI output of job %s", job_id)
+        raise HTTPException(502, "The AI's output could not be read right now. Try again shortly.")
+
+
+@router.post("/generation-jobs/{job_id}/slide-photos", status_code=201)
+def attach_review_photo(job_id: int, file: UploadFile = File(...), db: Session = Depends(get_db),
+                        user=Depends(require_permission("course:generate"))):
+    """A photo for a slide, attached while reviewing, before the lessons exist."""
+    job = db.get(GenerationJob, job_id)
+    if not job:
+        raise HTTPException(404, "Generation job not found")
+    if job.status != "generated" or job.step != "awaiting_approval":
+        raise HTTPException(409, "This generation is not waiting for review.")
+    payload = file.file.read(15 * 1024 * 1024 + 1)
+    try:
+        asset = media.store_course_photo(db, db.get(Course, job.course_id), None, payload,
+                                         filename=sanitize_filename(file.filename or "photo"),
+                                         user_id=user.id)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, {"errors": {"image": str(exc)}})
+    db.commit()
+    return {"asset_id": asset.id, "caption": Path(asset.original_filename).stem,
+            "src": f"/api/lms/assets/{asset.id}"}
+
+
+class PlanSlide(BaseModel):
+    narration: str = Field(max_length=5000)
+    heading: str = Field(max_length=200)
+    points: list[str] = Field(default_factory=list, max_length=20)
+    table: Optional[list[list[str]]] = Field(None, max_length=30)
+    picture: Optional[int] = None
+
+
+class PlanLesson(BaseModel):
+    title: str = Field(max_length=200)
+    topics: list[int] = Field(min_length=1, max_length=200)
+    # The slides the administrator reviewed, by topic number: what the narrator says and
+    # what is shown for each passage. Used exactly as given.
+    topic_slides: dict[str, list[PlanSlide]] = Field(default_factory=dict)
+
+
+class PlanIn(BaseModel):
+    lessons: list[PlanLesson] = Field(min_length=1, max_length=100)
+
+
+@router.post("/generation-jobs/{job_id}/approve")
+def approve_job(job_id: int, payload: Optional[PlanIn] = None, db: Session = Depends(get_db),
+                _=Depends(require_permission("course:generate"))):
+    """The administrator has read the AI's output: create the lessons from it, grouped
+    as they chose (without a plan, one lesson per topic)."""
+    job = db.get(GenerationJob, job_id)
+    if not job:
+        raise HTTPException(404, "Generation job not found")
+    if job.status != "generated" or job.step != "awaiting_approval":
+        raise HTTPException(409, "This generation is not waiting for review.")
+    if payload:
+        try:
+            document = OpenMAICClient().fetch_classroom_document(job.openmaic_classroom_id)
+            apply_plan(extract_document(document, ImportReport()), payload.model_dump())
+            photos = {s.picture for lesson in payload.lessons
+                      for slides in lesson.topic_slides.values() for s in slides if s.picture}
+            if photos:
+                found = db.scalars(select(MediaAsset.id).where(
+                    MediaAsset.id.in_(photos), MediaAsset.kind == "slide_photo",
+                    MediaAsset.course_id == job.course_id)).all()
+                if set(found) != photos:
+                    raise PlanError("A photo on a slide is no longer available. Attach it again.")
+        except PlanError as exc:
+            raise HTTPException(422, {"errors": {"plan": str(exc)}})
+        except Exception:  # noqa: BLE001
+            log.exception("Could not check the lesson plan of job %s", job_id)
+            raise HTTPException(502, "The AI's output could not be read right now. Try again shortly.")
+        job.plan = payload.model_dump()
+    job.step = "approved"
+    job.message = "Creating the lessons."
+    job.next_poll_at = None
+    job.claimed_at = None
+    db.commit()
+    return job_payload(job)
+
+
 @router.post("/generation-jobs/{job_id}/retry")
 def retry_job(job_id: int, request: Request, db: Session = Depends(get_db),
               user=Depends(require_permission("course:generate"))):
@@ -729,11 +889,18 @@ def retry_job(job_id: int, request: Request, db: Session = Depends(get_db),
         raise HTTPException(404, "Generation job not found")
     if job.status not in ("failed", "cancelled"):
         raise HTTPException(409, "Only a failed or cancelled job can be retried.")
-    job.status = "queued"
     job.attempt_count = 0
     job.last_error = None
-    job.message = "Re-queued."
-    job.progress = 0
+    job.started_at = None      # the run-time limit counts from this attempt, not the first
+    if job.openmaic_classroom_id:   # set only once OpenMAIC finished generating
+        # OpenMAIC already produced the classroom: import it again rather than paying
+        # for a whole new generation.
+        job.status, job.step, job.progress = "generated", "import_retry", 70
+        job.message = "Re-importing the generated classroom."
+    else:
+        job.status = "queued"
+        job.message = "Re-queued."
+        job.progress = 0
     job.claimed_at = None
     job.finished_at = None
     record(db, request, user, "admin.generation_retried", f"Retried generation job {job.id}", "course", job.course_id)
@@ -892,6 +1059,10 @@ def _apply_assessment(db: Session, assessment: Assessment, payload: AssessmentIn
     if errors:
         raise _invalid(errors)
 
+    # An unchanged question keeps its source-check result, so saving cannot clear a flag.
+    from ..quality.quiz_check import question_key
+    checks = {question_key(q.prompt, q.kind, q.options, q.correct): q.source_check
+              for q in assessment.questions}
     assessment.questions.clear()
     db.flush()
     for position, question in enumerate(payload.questions):
@@ -902,6 +1073,8 @@ def _apply_assessment(db: Session, assessment: Assessment, payload: AssessmentIn
             correct=[str(c) for c in question.correct],
             marks=max(1, question.marks), explanation=question.explanation,
             position=position, is_ai_generated=False, reviewed_by_id=user_id))
+    for q in assessment.questions:
+        q.source_check = checks.get(question_key(q.prompt, q.kind, q.options, q.correct))
     assessment.needs_review = False
 
 

@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertTriangle, BarChart3, Plus, Search, Sparkles } from 'lucide-react';
+import { AlertTriangle, BarChart3, Plus, Search } from 'lucide-react';
 import { ApiError, api, useApi } from '../../api/client';
 import { COURSE_STATUS_LABEL, formatDate, formatMinutes,
          type AdminCourse, type AdminCourseList, type StudioSettings } from '../../api/lms';
@@ -75,7 +75,6 @@ function NewCourseModal({ settings, onClose }:
           <input id="summary" value={summary} maxLength={400}
                  onChange={(e) => setSummary(e.target.value)}
                  placeholder="One line employees will see in the catalogue" />
-          <p className="field__hint">Needed before the course can be published.</p>
         </div>
         <div className="grid-2">
           <div className="field">
@@ -132,28 +131,18 @@ export function CourseStudio() {
 
   return (
     <>
-      <PageHeader title="AI Course Studio"
-                  subtitle="Create courses, generate content with AI, review it and publish to the Innovation Academy." />
+      <PageHeader title="AI Course Studio" />
 
       {settings.data && !settings.data.openmaic_configured && (
         <div className="card notice notice--amber">
           <AlertTriangle size={18} />
-          <div>
-            <strong>AI generation is not configured.</strong>
-            <p className="small">
-              Set <code>OPENMAIC_BASE_URL</code> in <code>backend/.env</code> to enable it.
-              You can still build courses by hand and import an export archive.
-            </p>
-          </div>
+          <div><strong>AI generation is not set up on this server.</strong></div>
         </div>
       )}
       {settings.data?.openmaic_configured && openmaic && !openmaic.reachable && (
         <div className="card notice notice--orange">
           <AlertTriangle size={18} />
-          <div>
-            <strong>OpenMAIC is configured but not reachable.</strong>
-            <p className="small">{openmaic.detail}</p>
-          </div>
+          <div><strong>AI generation is unavailable right now.</strong></div>
         </div>
       )}
 
@@ -208,9 +197,6 @@ export function CourseStudio() {
                       {course.title}
                     </Link>
                     <span className="table__sub">
-                      {course.origin === 'ai_generated' && (
-                        <><Sparkles size={10} /> AI-assisted &bull; </>
-                      )}
                       {formatMinutes(course.estimated_minutes) || 'Duration not set'}
                       {course.version > 1 && ` • v${course.version}`}
                     </span>

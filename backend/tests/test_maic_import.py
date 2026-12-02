@@ -227,7 +227,7 @@ def test_unit_reference_classification_and_sniffing():
 
 def test_integration_import_creates_lessons_blocks_and_stores_media(course):
     report, source = _import(course)
-    assert (report.modules, report.lessons) == (1, 5)
+    assert (report.modules, report.lessons) == (5, 5)    # one module per topic
     lessons = _lessons(course)
     first, blocks = lessons["Why triage matters"]
     kinds = [b.block_type for b in blocks]

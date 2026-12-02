@@ -4,6 +4,7 @@ import { AlertTriangle, Archive, Check, Eye, Send, Undo2 } from 'lucide-react';
 import { ApiError, api, useApi } from '../../../api/client';
 import { formatMinutes, type AdminCourse, type ModuleSummary } from '../../../api/lms';
 import { BlockRenderer } from '../../../components/lms/BlockRenderer';
+import { NarrationPlayer, groupNarration, visibleBlocks } from '../../../components/lms/NarrationPlayer';
 import { ErrorMsg, Loading } from '../../../components/Bits';
 
 interface PreviewResponse {
@@ -28,6 +29,9 @@ export function PublishTab({ course, onChanged }: {
     + (course.review?.blocks_needing_review ?? 0);
   const isAi = course.origin === 'ai_generated';
 
+  const outdatedVideos = (course.modules ?? []).flatMap((m) => m.lessons)
+    .filter((l) => l.video_outdated).length;
+
   const checks = [
     { ok: lessons.length > 0, label: `At least one lesson (${lessons.length})` },
     { ok: Boolean(course.summary || course.description), label: 'A summary employees can read' },
@@ -35,6 +39,9 @@ export function PublishTab({ course, onChanged }: {
       ? 'No content flagged for review'
       : `${needsReview} item(s) still flagged for review`, soft: true },
     { ok: !course.has_active_job, label: 'No generation job running' },
+    { ok: outdatedVideos === 0, label: outdatedVideos === 0
+      ? 'Lesson videos are up to date'
+      : `${outdatedVideos} lesson video(s) still updating or out of date (see the Content tab)`, soft: true },
   ];
 
   async function run(action: 'publish' | 'unpublish' | 'archive') {
@@ -70,13 +77,6 @@ export function PublishTab({ course, onChanged }: {
             </li>
           ))}
         </ul>
-        {needsReview > 0 && (
-          <p className="small muted">
-            Flagged content does not block publishing, but it is content the importer could not
-            map cleanly. Check it in the{' '}
-            <Link to={`/admin/course-studio/${course.id}?tab=content`}>Content tab</Link> first.
-          </p>
-        )}
 
         {isAi && (
           <div className="field">
@@ -87,10 +87,6 @@ export function PublishTab({ course, onChanged }: {
               <span>
                 I have reviewed the AI-generated content for accuracy and confirmed it contains
                 no confidential material.
-                <em className="field__hint">
-                  Required for AI-assisted courses. Your name and today&rsquo;s date are recorded
-                  on the course.
-                </em>
               </span>
             </label>
             {errors.acknowledged_ai_review && (
@@ -140,8 +136,6 @@ export function PublishTab({ course, onChanged }: {
           <p className="small muted">
             Published {course.published_at ? new Date(course.published_at).toLocaleString() : ''}
             {course.version > 1 && ` • version ${course.version}`}.
-            Publishing again after edits creates a new version; certificates already issued keep
-            the version they were earned against.
           </p>
         )}
       </section>
@@ -202,5 +196,7 @@ function PreviewBlocks({ lessonId }: { lessonId: number }) {
   if (error) return <ErrorMsg text={error} />;
   if (loading || !data) return <Loading />;
   if (!data.lesson.blocks.length) return <p className="muted small">This lesson has no content yet.</p>;
-  return <>{data.lesson.blocks.map((block) => <BlockRenderer key={block.id} block={block} />)}</>;
+  return <>{groupNarration(visibleBlocks(data.lesson.blocks)).map((item) => item.kind === 'narration'
+    ? <NarrationPlayer key={`n-${item.blocks[0].id}`} blocks={item.blocks} />
+    : <BlockRenderer key={item.block.id} block={item.block} />)}</>;
 }

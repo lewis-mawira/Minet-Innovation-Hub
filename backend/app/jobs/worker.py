@@ -44,19 +44,22 @@ def _stop(signum, _frame):  # pragma: no cover - signal path
     _running = False
 
 
-def claim_job(db: Session) -> GenerationJob | None:
-    """Take one job, skipping rows another worker holds."""
+def claim_job(db: Session, only_job_ids: list[int] | None = None) -> GenerationJob | None:
+    """Take one job, skipping rows another worker holds. `only_job_ids` is for tests."""
     now = datetime.now()
     stale = now - timedelta(minutes=STALE_CLAIM_MINUTES)
     query = (select(GenerationJob)
              .where(GenerationJob.status.in_(CLAIMABLE),
                     GenerationJob.step.is_distinct_from("awaiting_export"),
+                    GenerationJob.step.is_distinct_from("awaiting_approval"),
                     (GenerationJob.next_poll_at.is_(None))
                     | (GenerationJob.next_poll_at <= now),
                     (GenerationJob.claimed_at.is_(None))
                     | (GenerationJob.claimed_at <= stale))
              .order_by(GenerationJob.claimed_at.is_(None).desc(), GenerationJob.id)
              .limit(1))
+    if only_job_ids is not None:
+        query = query.where(GenerationJob.id.in_(only_job_ids or [-1]))
     global _skip_locked_supported
     job = None
     if _skip_locked_supported:
@@ -77,6 +80,19 @@ def claim_job(db: Session) -> GenerationJob | None:
     if job is None:
         db.rollback()
         return None
+
+    # OpenMAIC reads its llm slot at every step, so never start a run on a different
+    # provider while another run is in progress: it would switch that run's model.
+    if job.status == "queued":
+        other = db.scalar(select(GenerationJob).where(
+            GenerationJob.status == "processing",          # only runs still calling the model
+            GenerationJob.openmaic_job_id.is_not(None), GenerationJob.id != job.id).limit(1))
+        if other is not None and (other.ai_provider or "xenova") != (job.ai_provider or "xenova"):
+            label = config.OPENMAIC_PROVIDERS.get(other.ai_provider or "xenova", {}).get("label", "another")
+            job.message = f"Queued. Waiting for the current {label} generation to finish."
+            job.next_poll_at = datetime.now() + timedelta(seconds=30)
+            db.commit()
+            return None
 
     running = db.scalar(
         select(GenerationJob)
@@ -100,17 +116,18 @@ def claim_job(db: Session) -> GenerationJob | None:
     return job
 
 
-def tick() -> bool:
+def tick(only_job_ids: list[int] | None = None) -> bool:
     """One iteration. Returns True when a job was handled."""
     with SessionLocal() as db:
-        job = claim_job(db)
+        job = claim_job(db, only_job_ids)
         if job is None:
             return False
         log.info("Working job %s (course %s, status %s)", job.id, job.course_id, job.status)
         tasks.advance(db, job)
-        if job.status not in JOB_ACTIVE_STATUSES or job.step == "awaiting_export":
-            job.claimed_at = None
-            db.commit()
+        # The claim only guards this one step. Release it so the next poll happens
+        # when next_poll_at says, not after the 10-minute stale-claim timeout.
+        job.claimed_at = None
+        db.commit()
         return True
 
 
@@ -126,10 +143,33 @@ def run() -> None:  # pragma: no cover - the loop itself
         log.warning("OPENMAIC_BASE_URL is not set. The worker will run, but every job "
                     "will fail until the integration is configured.")
     log.info("Worker started. Polling every %ss.", config.WORKER_IDLE_SECONDS)
+    if config._flag("WORKER_RELEASE_CLAIMS_ON_START", True):
+        # Single-worker deployments (the MariaDB default): any claim that exists now was
+        # left by a worker that was stopped mid-step. Release it so polling resumes at once
+        # instead of after the stale-claim timeout. Set false when running several workers.
+        with SessionLocal() as db:
+            released = db.query(GenerationJob).filter(GenerationJob.claimed_at.is_not(None)) \
+                .update({GenerationJob.claimed_at: None}, synchronize_session=False)
+            db.commit()
+            if released:
+                log.info("Released %s claim(s) left by a previous worker.", released)
+    engagement_every = config._int("ENGAGEMENT_TICK_SECONDS", 300)
+    next_engagement = time.monotonic()
 
     while _running:
         try:
-            if not tick():
+            # Scheduled engagement job (streak reminders, nudges, due emails). It is
+            # idempotent, so a missed or repeated run is harmless.
+            if engagement_every > 0 and time.monotonic() >= next_engagement:
+                next_engagement = time.monotonic() + engagement_every
+                from ..engagement import tick as engagement_tick
+                with SessionLocal() as db:
+                    engagement_tick.run(db)
+            # Lesson videos (FFmpeg assembly, fal.ai polling) share the same worker.
+            from ..media import jobs as media_jobs
+            with SessionLocal() as db:
+                media_handled = media_jobs.tick(db)
+            if not tick() and not media_handled:
                 time.sleep(config.WORKER_IDLE_SECONDS)
         except KeyboardInterrupt:
             break

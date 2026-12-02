@@ -29,22 +29,38 @@ def test_live_health_route_responds():
     assert _client().health()["reachable"] is True
 
 
+def _known_stage_id() -> str:
+    """A classroom this OpenMAIC generated for Minet: OPENMAIC_LIVE_STAGE_ID, else the
+    newest one recorded on a Minet job. (The list route GET /api/persistence/documents
+    requires authorization even in single-user mode -- verified live -- and Minet never
+    uses it, so these tests do not either.)"""
+    stage_id = os.getenv("OPENMAIC_LIVE_STAGE_ID")
+    if stage_id:
+        return stage_id
+    from sqlalchemy import select
+    from app.db import SessionLocal
+    from app.lms_models import GenerationJob
+    with SessionLocal() as db:
+        stage_id = db.scalar(select(GenerationJob.openmaic_classroom_id)
+                             .where(GenerationJob.openmaic_classroom_id.is_not(None))
+                             .order_by(GenerationJob.id.desc()).limit(1))
+    if not stage_id:
+        pytest.skip("No generated classroom known yet; run one generation first.")
+    return stage_id
+
+
 @live
-def test_live_documents_list_works_with_no_cookie_in_single_user_mode():
-    """Settles: do cookie-less persistence reads work, and what is the real shape?"""
-    payload = _client()._request("GET", "/api/persistence/documents", headers={"accept": "application/json"})
-    assert isinstance(payload, list)          # DocumentSummary[] per the storage contract
+def test_live_single_document_read_works_with_no_cookie_in_single_user_mode():
+    """Settles: the document route Minet uses needs no cookie in single-user mode."""
+    document = _client().fetch_classroom_document(_known_stage_id())
+    assert isinstance(document.get("scenes"), list)
 
 
 @live
 def test_live_an_existing_document_matches_the_shape_the_mapper_expects():
     from app.importer.maic import extract_document
     from app.importer.report import ImportReport
-    client = _client()
-    summaries = client._request("GET", "/api/persistence/documents", headers={"accept": "application/json"})
-    if not summaries:
-        pytest.skip("No documents on this OpenMAIC yet; generate one first.")
-    document = client.fetch_classroom_document(summaries[0]["id"])
+    document = _client().fetch_classroom_document(_known_stage_id())
     extract_document(document, ImportReport())      # must not raise MaicFormatError
 
 
@@ -53,10 +69,7 @@ def test_live_every_asset_in_a_document_is_downloadable():
     from app.importer.maic import extract_document
     from app.importer.report import ImportReport
     client = _client()
-    summaries = client._request("GET", "/api/persistence/documents", headers={"accept": "application/json"})
-    if not summaries:
-        pytest.skip("No documents on this OpenMAIC yet; generate one first.")
-    course = extract_document(client.fetch_classroom_document(summaries[0]["id"]), ImportReport())
+    course = extract_document(client.fetch_classroom_document(_known_stage_id()), ImportReport())
     refs = {b.media_ref for s in course.scenes for b in s.blocks
             if b.media_ref and b.media_ref.startswith("ast_")}
     for ref in refs:

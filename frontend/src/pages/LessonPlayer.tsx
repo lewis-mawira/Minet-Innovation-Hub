@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Award, Check, ChevronLeft, ChevronRight, ClipboardCheck, Sparkles } from 'lucide-react';
+import { Award, Check, ChevronLeft, ChevronRight, ClipboardCheck } from 'lucide-react';
 import { ApiError, api, useApi } from '../api/client';
 import type { CompleteLessonResponse, LessonResponse } from '../api/lms';
 import { PageHeader } from '../components/PageHeader';
-import { BlockRenderer } from '../components/lms/BlockRenderer';
+import { BlockRenderer, LessonVideo } from '../components/lms/BlockRenderer';
+import { NarrationPlayer, groupNarration, visibleBlocks } from '../components/lms/NarrationPlayer';
 import { ErrorMsg, Loading, ProgressBar } from '../components/Bits';
 
 const HEARTBEAT_SECONDS = 60;
@@ -18,6 +19,7 @@ export function LessonPlayer() {
   const [unmet, setUnmet] = useState<string[]>([]);
   const [earned, setEarned] = useState<CompleteLessonResponse['certificate']>(null);
   const spent = useRef(0);
+  const [theater, setTheater] = useState(false);
 
   // Record time on the lesson. Never completes anything on its own.
   useEffect(() => {
@@ -33,12 +35,22 @@ export function LessonPlayer() {
 
   useEffect(() => { setUnmet([]); setEarned(null); setActionError(null); }, [id]);
 
-  const back = { to: '/learn/courses', label: 'Innovation Academy' };
+  const back = { to: '/learn', label: 'Learn & connect' };
   if (error) return <><PageHeader title="Lesson" back={back} /><ErrorMsg text={error} /></>;
   if (loading || !data) return <><PageHeader title="Lesson" back={back} /><Loading /></>;
 
-  const { lesson, course, module, navigation, assessments, enrollment } = data;
+  const { lesson, course, navigation, assessments, enrollment } = data;
   const isComplete = lesson.status === 'completed';
+  const shown = visibleBlocks(lesson.blocks);          // the video carries the narration
+  const videos = shown.filter((b) => b.block_type === 'video' && typeof b.data?.src === 'string');
+  const rest = shown.filter((b) => !videos.includes(b));
+
+  // With autoplay on, finishing the video moves on exactly as "Mark complete" does.
+  function videoEnded(autoplay: boolean) {
+    if (!autoplay) return;
+    if (!isComplete) void markComplete();
+    else if (navigation.next_id) navigate(`/learn/lessons/${navigation.next_id}`);
+  }
 
   async function markComplete() {
     setBusy(true); setActionError(null);
@@ -62,11 +74,10 @@ export function LessonPlayer() {
   return (
     <>
       <PageHeader title={lesson.title}
-                  subtitle={`${course.title} — ${module.title}`}
                   back={{ to: `/learn/courses/${course.id}`, label: course.title }} />
 
       <div className="player">
-        <div className="player__main">
+        <div className={`player__main ${theater ? 'player__main--wide' : ''}`}>
           <div className="player__meta">
             <span className="small muted">
               Lesson {navigation.position} of {navigation.total}
@@ -74,6 +85,13 @@ export function LessonPlayer() {
             {isComplete && <span className="status-pill status-pill--emerald">Completed</span>}
           </div>
           <ProgressBar percent={enrollment.progress_percent} />
+
+          {videos.map((block, index) => (
+            <div key={block.id} className="player__video">
+              <LessonVideo block={block} theater={theater} onTheater={() => setTheater((v) => !v)}
+                           onEnded={index === 0 ? videoEnded : undefined} />
+            </div>
+          ))}
 
           {lesson.objectives.length > 0 && (
             <section className="card player__objectives">
@@ -84,11 +102,14 @@ export function LessonPlayer() {
             </section>
           )}
 
-          <article className="card player__content">
-            {lesson.blocks.length === 0
-              ? <p className="muted">This lesson has no content yet.</p>
-              : lesson.blocks.map((block) => <BlockRenderer key={block.id} block={block} />)}
-          </article>
+          {rest.length > 0 && (
+            <article className="card player__content">
+              {groupNarration(rest).map((item) => item.kind === 'narration'
+                ? <NarrationPlayer key={`n-${item.blocks[0].id}`} blocks={item.blocks} />
+                : <BlockRenderer key={item.block.id} block={item.block} />)}
+            </article>
+          )}
+          {shown.length === 0 && <p className="muted">This lesson has no content yet.</p>}
 
           {assessments.length > 0 && (
             <section className="card player__assessment">
@@ -152,12 +173,6 @@ export function LessonPlayer() {
               )}
             </div>
           </nav>
-
-          {course.ai_disclosure && (
-            <p className="small muted player__disclosure">
-              <Sparkles size={12} /> {course.ai_disclosure}
-            </p>
-          )}
         </div>
       </div>
     </>

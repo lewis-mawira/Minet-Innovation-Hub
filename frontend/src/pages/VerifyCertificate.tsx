@@ -35,7 +35,6 @@ export function VerifyCertificate() {
                 <Search size={15} /> Verify
               </button>
             </div>
-            <p className="field__hint">The 12-character code printed on the certificate.</p>
           </div>
         </form>
 

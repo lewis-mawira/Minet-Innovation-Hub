@@ -5,6 +5,8 @@ import { JOB_STATUS_LABEL, STEP_LABEL, formatBytes, formatDate,
          type AdminCourse, type GenerationJob, type ImportReport,
          type SourceMaterial, type StudioSettings } from '../../../api/lms';
 import { ErrorMsg } from '../../../components/Bits';
+import { VoicePicker } from '../../../components/lms/VoicePicker';
+import { AIOutputReview } from '../../../components/lms/AIOutputReview';
 
 const ACTIVE: GenerationJob['status'][] = ['queued', 'processing', 'generated', 'importing'];
 const POLL_MS = 5000;
@@ -74,18 +76,20 @@ export function GenerateTab({ course, settings, onChanged }: {
   const [error, setError] = useState<string | null>(null);
   const [importReport, setImportReport] = useState<ImportReport | null>(null);
   const [replaceImport, setReplaceImport] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const materialInput = useRef<HTMLInputElement>(null);
   const exportInput = useRef<HTMLInputElement>(null);
 
   // Poll while a job is running. The admin can leave the page; the job keeps going.
   useEffect(() => {
     setLive(activeJob);
-    if (!activeJob || activeJob.step === 'awaiting_export') return;
+    if (!activeJob || activeJob.step === 'awaiting_export' || activeJob.step === 'awaiting_approval') return;
     const timer = setInterval(async () => {
       try {
         const fresh = await api.get<GenerationJob>(`/lms/admin/generation-jobs/${activeJob.id}`);
         setLive(fresh);
-        if (!ACTIVE.includes(fresh.status) || fresh.step === 'awaiting_export') {
+        if (!ACTIVE.includes(fresh.status) || fresh.step === 'awaiting_export'
+            || fresh.step === 'awaiting_approval') {
           clearInterval(timer);
           onChanged();
         }
@@ -173,8 +177,10 @@ export function GenerateTab({ course, settings, onChanged }: {
   }
 
   const generationReady = settings?.openmaic_configured && settings.openmaic.reachable;
+  const awaitingReview = live?.step === 'awaiting_approval';
   const awaitingExport = live?.step === 'awaiting_export'
-    || (live?.status === 'generated' && live?.step !== 'importing');
+    || (live?.status === 'generated' && live?.step !== 'importing' && !awaitingReview
+        && live?.step !== 'approved');
 
   return (
     <>
@@ -183,7 +189,7 @@ export function GenerateTab({ course, settings, onChanged }: {
         <div className="records__head">
           <h2 className="card-title">Source material</h2>
           <span className="small muted">
-            PDF, PPTX, DOCX, XLSX, images, TXT, MD, CSV, audio and video
+            PDF, Word, PowerPoint, Markdown, TXT, CSV
           </span>
         </div>
 
@@ -210,7 +216,7 @@ export function GenerateTab({ course, settings, onChanged }: {
                       <em>
                         {material.asset && formatBytes(material.asset.size_bytes)}
                         {' • '}{material.sensitivity}
-                        {material.openmaic_material_id && ' • sent to OpenMAIC'}
+                        {material.openmaic_material_id && ' • sent to the AI'}
                       </em>
                     </span>
                   </span>
@@ -237,6 +243,7 @@ export function GenerateTab({ course, settings, onChanged }: {
             </select>
           </label>
           <input ref={materialInput} type="file" hidden
+                 accept=".pdf,.docx,.pptx,.md,.markdown,.txt,.csv"
                  onChange={(e) => {
                    const file = e.target.files?.[0];
                    if (file) void uploadMaterial(file);
@@ -266,20 +273,21 @@ export function GenerateTab({ course, settings, onChanged }: {
       {/* ------------------------------------------------------ generation -- */}
       <section className="card">
         <h2 className="card-title"><Sparkles size={16} /> Generate with AI</h2>
+        <VoicePicker course={course} onSaved={onChanged} />
 
         {!settings?.openmaic_configured && (
           <div className="notice notice--amber notice--inline">
             <AlertTriangle size={16} />
             <p className="small">
-              AI generation is not configured. Set <code>OPENMAIC_BASE_URL</code> in
-              <code> backend/.env</code>. You can still import an export archive below.
+              AI generation is not set up on this server. You can still import an export
+              archive below.
             </p>
           </div>
         )}
         {settings?.openmaic_configured && !settings.openmaic.reachable && (
           <div className="notice notice--orange notice--inline">
             <AlertTriangle size={16} />
-            <p className="small">OpenMAIC is not reachable: {settings.openmaic.detail}</p>
+            <p className="small">AI generation is unavailable right now. Please try again later.</p>
           </div>
         )}
 
@@ -301,10 +309,13 @@ export function GenerateTab({ course, settings, onChanged }: {
               <span style={{ width: `${live.progress}%` }} />
             </div>
             <p className="small muted">{live.message}</p>
-            <p className="small muted">
-              Generation usually takes several minutes. You can leave this page &mdash; the job
-              keeps running and its state is shown here when you come back.
-            </p>
+            {awaitingReview && (
+              <div className="studioform__actions">
+                <button type="button" className="btn btn--primary" onClick={() => setReviewing(true)}>
+                  Read what the AI wrote
+                </button>
+              </div>
+            )}
             {live.last_error && (
               <p className="small jobpanel__error">{live.last_error}</p>
             )}
@@ -316,9 +327,6 @@ export function GenerateTab({ course, settings, onChanged }: {
               <textarea id="g-instructions" rows={4} value={instructions} minLength={10}
                         onChange={(e) => setInstructions(e.target.value)}
                         placeholder="e.g. Build a six-lesson course covering the claims triage process in the handbook. Use short lessons with practical examples for new colleagues." />
-              <p className="field__hint">
-                The course title, audience, level and objectives are sent with this brief.
-              </p>
             </div>
             {error && <ErrorMsg text={error} />}
             <div className="studioform__actions">
@@ -334,6 +342,11 @@ export function GenerateTab({ course, settings, onChanged }: {
         )}
       </section>
 
+      {reviewing && live && (
+        <AIOutputReview jobId={live.id} onClose={() => setReviewing(false)}
+                        onDone={(message) => { setReviewing(false); onChanged(message); }} />
+      )}
+
       {/* ---------------------------------------------------- export import -- */}
       <section className={`card ${awaitingExport ? 'card--accent' : ''}`}>
         <h2 className="card-title">Import an export archive</h2>
@@ -343,18 +356,11 @@ export function GenerateTab({ course, settings, onChanged }: {
             <p className="small">{live?.message}</p>
           </div>
         )}
-        <p className="muted small">
-          OpenMAIC builds its export files in the browser, so Minet cannot download them
-          automatically. Open the generated classroom in OpenMAIC, export it, then upload the
-          file here. Everything after that is Minet&rsquo;s: content, media, progress and
-          certificates.
-        </p>
         <label className="check">
           <input type="checkbox" checked={replaceImport}
                  onChange={(e) => setReplaceImport(e.target.checked)} />
           <span className="check__box" aria-hidden="true" />
           <span>Replace content previously imported from this export
-            <em className="field__hint">Off by default so re-uploading never duplicates lessons.</em>
           </span>
         </label>
         <div className="uploadrow">

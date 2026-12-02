@@ -3,12 +3,14 @@ import { AlertTriangle, Check, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { ApiError, api } from '../../../api/client';
 import type { AdminCourse, QuestionKind, QuestionView } from '../../../api/lms';
 import { ErrorMsg } from '../../../components/Bits';
+import { BLOCKING_CHECKS, QuestionCheck, QuizCheckBar } from '../../../components/lms/QuizCheck';
 
 interface DraftOption { id: string; text: string }
 interface DraftQuestion {
   key: string; prompt: string; kind: QuestionKind;
   options: DraftOption[]; correct: string[]; marks: number; explanation: string;
   aiGenerated: boolean;
+  savedId?: number;
 }
 
 const LETTERS = 'abcdefgh';
@@ -35,6 +37,7 @@ function fromApi(question: QuestionView): DraftQuestion {
     marks: question.marks,
     explanation: question.explanation ?? '',
     aiGenerated: Boolean(question.is_ai_generated),
+    savedId: question.id,
   };
 }
 
@@ -58,6 +61,21 @@ export function AssessmentTab({ course, onChanged }: {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const aiCount = questions.filter((q) => q.aiGenerated).length;
+  // Check results always come from the saved questions, so they stay current while editing.
+  const saved = new Map((existing?.questions ?? []).map((q) => [q.id, q]));
+  const allSaved = (course.assessments ?? []).flatMap((x) => x.questions ?? []);
+  const flagged = allSaved.filter((q) => BLOCKING_CHECKS.includes(q.source_check?.status ?? '')).length;
+  const toLookAt = allSaved.filter((q) => q.source_check?.status === 'unverified').length;
+  const unchecked = allSaved.filter((q) => !q.source_check).length;
+
+  function isChanged(draft: DraftQuestion): boolean {
+    const original = draft.savedId ? saved.get(draft.savedId) : undefined;
+    if (!original) return false;
+    return original.prompt !== draft.prompt
+      || [...(original.correct ?? [])].sort().join() !== [...draft.correct].sort().join()
+      || original.options.map((o) => o.text).join('\u0001')
+        !== (draft.kind === 'short_answer' ? '' : draft.options.map((o) => o.text).join('\u0001'));
+  }
 
   function update(key: string, patch: Partial<DraftQuestion>) {
     setQuestions((prev) => prev.map((q) => (q.key === key ? { ...q, ...patch } : q)));
@@ -132,6 +150,10 @@ export function AssessmentTab({ course, onChanged }: {
 
   return (
     <form className="studioform" onSubmit={save}>
+      {allSaved.length > 0 && (
+        <QuizCheckBar courseId={course.id} published={course.status === 'published'} flagged={flagged} toLookAt={toLookAt} unchecked={unchecked}
+                      onFinished={() => onChanged()} />
+      )}
       {aiCount > 0 && (
         <div className="card notice notice--amber">
           <Sparkles size={18} />
@@ -191,7 +213,6 @@ export function AssessmentTab({ course, onChanged }: {
                    onChange={(e) => setAssessment({ ...assessment, is_published: e.target.checked })} />
             <span className="check__box" aria-hidden="true" />
             <span>Visible to learners
-              <em className="field__hint">Leave off while you are still writing questions.</em>
             </span>
           </label>
         </div>
@@ -201,14 +222,17 @@ export function AssessmentTab({ course, onChanged }: {
         <section key={question.key} className="card quizedit">
           <div className="quizedit__head">
             <h3>Question {index + 1}</h3>
-            {question.aiGenerated && (
-              <span className="status-pill status-pill--amber"><Sparkles size={11} /> AI-written</span>
-            )}
             <button type="button" className="icon-btn" aria-label="Delete question"
                     onClick={() => setQuestions((prev) => prev.filter((q) => q.key !== question.key))}>
               <Trash2 size={15} />
             </button>
           </div>
+
+          {question.savedId && saved.get(question.savedId)?.source_check && (
+            <QuestionCheck questionId={question.savedId} changed={isChanged(question)}
+                           check={saved.get(question.savedId)!.source_check!}
+                           onConfirmed={() => onChanged('Answer confirmed.')} />
+          )}
 
           <div className="field">
             <label htmlFor={`${question.key}-prompt`}>Question</label>
@@ -241,10 +265,10 @@ export function AssessmentTab({ course, onChanged }: {
             <div className="field">
               <label htmlFor={`${question.key}-accepted`}>Accepted answers</label>
               <textarea id={`${question.key}-accepted`} rows={3}
+                        placeholder="One accepted answer per line"
                         value={question.correct.join('\n')}
                         onChange={(e) => update(question.key, {
                           correct: e.target.value.split('\n') })} />
-              <p className="field__hint">One per line. Matching ignores case.</p>
             </div>
           ) : (
             <div className="field">

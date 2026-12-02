@@ -32,7 +32,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..lms_models import (Assessment, AssessmentQuestion, ContentBlock, Course, CourseModule,
-                          Lesson)
+                          Lesson, MediaAsset)
+from ..lms_services import READ_WORDS_PER_MINUTE, SPOKEN_WORDS_PER_MINUTE, lesson_minutes
+from ..media import deck, narration
 from .html_blocks import ExtractedBlock
 from .media import MediaImporter, Source
 from .report import ImportReport
@@ -41,7 +43,6 @@ from .sanitize import sanitize_html, strip_to_text
 log = logging.getLogger("minet.importer.maic")
 
 MAX_SOURCE_BYTES = 200_000          # raw interactive/PBL source kept for review
-MAX_LESSONS_PER_MODULE = 12
 SKIP_TEXT_TYPES = {"header", "footer", "partNumber", "itemNumber"}
 MEDIA_KINDS = {"image": "image", "video": "video", "audio": "audio"}
 
@@ -465,15 +466,177 @@ def extract_document(document: Any, report: ImportReport) -> ExtractedCourse:
         scenes=extracted, questions=questions)
 
 
+def _narration_paragraphs(block: ExtractedBlock) -> list[str]:
+    return [html_lib.unescape(p) for p in re.findall(r"<p>(.*?)</p>", block.data.get("html") or "",
+                                                     flags=re.S)]
+
+
+def scene_paragraphs(scene: ExtractedScene) -> list[str]:
+    return [p for block in scene.blocks if block.block_type == "notes" and block.title == "Narration"
+            for p in _narration_paragraphs(block)]
+
+
+def preview_document(document: Any, review: Optional[dict] = None) -> dict:
+    """What the AI wrote, in order and as plain text, before it is split into lessons, with
+    the slides drafted for each topic (`review`, or plain ones when none were drafted)."""
+    report = ImportReport()
+    course = extract_document(document, report)
+    scenes = []
+    for number, scene in enumerate(course.scenes, start=1):
+        parts = []
+        pictures = 0
+        for block in scene.blocks:
+            text = (block.data.get("text") or "").strip()
+            if block.block_type == "audio":
+                continue                                   # the voice is recorded later
+            if block.block_type == "notes" and block.title == "Narration":
+                text = "\n\n".join(_narration_paragraphs(block))
+            if block.block_type in ("image", "diagram"):
+                pictures += 1
+            elif block.block_type == "notes" and block.title == "Knowledge check":
+                continue                                   # shown as questions below
+            elif block.block_type == "unsupported":
+                parts.append({"kind": "other", "title": "Not carried over",
+                              "text": "The AI produced something that cannot be turned into a lesson."})
+            elif text:
+                narration = block.block_type == "notes"
+                parts.append({"kind": "narration" if narration else "slide",
+                              "title": "What the narrator says" if narration
+                              else (block.title or "On the slide"),
+                              "text": text})
+        drafted = ((review or {}).get("topics") or {}).get(str(number))
+        if drafted is None:
+            drafted = [deck.basic_slide(p, scene.title) for p in scene_paragraphs(scene)]
+        scenes.append({
+            "number": number, "title": scene.title, "description": scene.description,
+            "slides": [{"narration": s["for"], "heading": s["heading"], "points": s["points"],
+                        "table": s.get("table"), "picture": None} for s in drafted],
+            "pictures": pictures, "parts": parts,
+            "reading_words": sum(len(p["text"].split()) for p in parts if p["kind"] == "slide"),
+            "narration_words": sum(len(p["text"].split()) for p in parts
+                                   if p["kind"] == "narration"),
+            "questions": [{"prompt": q.prompt, "kind": q.kind, "explanation": q.explanation,
+                           "options": [{"text": str(o.get("text") or ""),
+                                        "correct": str(o.get("id")) in {str(c) for c in q.correct}}
+                                       for o in q.options]}
+                          for q in course.questions if q.scene_title == scene.title],
+        })
+    return {"title": course.name, "description": course.description, "scenes": scenes,
+            "question_count": len(course.questions), "warnings": report.warnings[:10],
+            "reading_wpm": READ_WORDS_PER_MINUTE, "spoken_wpm": SPOKEN_WORDS_PER_MINUTE}
+
+
+class PlanError(ValueError):
+    """The administrator's grouping does not fit the AI's topics."""
+
+
+def check_plan(plan: Any, topics: int) -> list[dict]:
+    """Lessons, each with a title, its topic numbers (1-based, in order) and optional notes.
+    Every topic must be used exactly once."""
+    lessons = plan.get("lessons") if isinstance(plan, dict) else None
+    if not isinstance(lessons, list) or not lessons:
+        raise PlanError("Add at least one lesson.")
+    used: list[int] = []
+    for number, lesson in enumerate(lessons, start=1):
+        topic_numbers = lesson.get("topics") if isinstance(lesson, dict) else None
+        if not isinstance(topic_numbers, list) or not topic_numbers \
+                or not all(isinstance(t, int) for t in topic_numbers):
+            raise PlanError(f"Lesson {number} has no topics.")
+        extra = lesson.get("topic_slides") or {}
+        if not isinstance(extra, dict) or not {str(k) for k in extra} <= {str(t) for t in topic_numbers}:
+            raise PlanError(f"Lesson {number} has slides for a topic that is not in it.")
+        if not _s(lesson.get("title")).strip():
+            raise PlanError(f"Lesson {number} needs a title.")
+        used.extend(topic_numbers)
+    if sorted(used) != list(range(1, topics + 1)) or used != sorted(used):
+        raise PlanError("Every topic must be in exactly one lesson, in order.")
+    return lessons
+
+
+def _paragraphs(text: str) -> list[str]:
+    return [" ".join(p.split()) for p in re.split(r"\n\s*\n", text or "") if p.strip()]
+
+
+def apply_plan(extracted: ExtractedCourse, plan: dict) -> ExtractedCourse:
+    """Group the AI's topics into the administrator's lessons.
+
+    A lesson made of several topics keeps all their text and gets one narration script. Where
+    the administrator reviewed a topic's slides, those slides (and the narration written for
+    each) are used exactly as they left them: the narrator says it, the video shows it.
+    The AI's own audio is not kept: the narration is recorded once, in the course's voice,
+    after the administrator has finished."""
+    lessons = check_plan(plan, len(extracted.scenes))
+    out: list[ExtractedScene] = []
+    for lesson in lessons:
+        title = _s(lesson["title"]).strip()
+        members = [(number, extracted.scenes[number - 1]) for number in lesson["topics"]]
+        reviewed = lesson.get("topic_slides") or {}
+        content: list[ExtractedBlock] = []
+        spoken: list[str] = []
+        slides: list[dict] = []
+        checks: list[ExtractedBlock] = []
+        for number, scene in members:
+            for block in scene.blocks:
+                if block.block_type == "notes" and block.title == "Narration":
+                    continue
+                if block.block_type == "audio":
+                    continue
+                if block.block_type == "notes" and block.title == "Knowledge check":
+                    checks.append(block)
+                else:
+                    content.append(block)
+            if str(number) in reviewed:
+                for position, item in enumerate(reviewed[str(number)], start=1):
+                    narration_text = " ".join(_s(item.get("narration")).split())
+                    heading, points = deck.clean(_s(item.get("heading")), item.get("points") or [])
+                    if not narration_text or not heading:
+                        raise PlanError(f"Topic {number}, slide {position}: add a heading and "
+                                        "what the narrator says.")
+                    if len(item.get("points") or []) > deck.MAX_POINTS:
+                        raise PlanError(f"Topic {number}, slide {position}: use at most "
+                                        f"{deck.MAX_POINTS} bullet points.")
+                    spoken.append(narration_text)
+                    picture = item.get("picture")
+                    slides.append({"for": narration_text, "heading": heading, "points": points,
+                                   "table": deck.clean_table(item.get("table")) or None,
+                                   "picture": int(picture) if picture else None,
+                                   "by": "admin", "source": ""})
+            else:
+                spoken.extend(scene_paragraphs(scene))
+        if len(spoken) > narration.MAX_PARAGRAPHS:
+            raise PlanError(f"Lesson '{title}' has {len(spoken)} narration paragraphs; at most "
+                            f"{narration.MAX_PARAGRAPHS} fit in one lesson. Split it into more lessons.")
+        if any(len(p) > narration.MAX_PARAGRAPH_CHARS for p in spoken):
+            raise PlanError(f"A narration paragraph in '{title}' is too long. Break it up.")
+        blocks = list(content)
+        pictures = sorted({s["picture"] for s in slides if s["picture"]})
+        for asset_id in pictures:
+            blocks.append(ExtractedBlock(block_type="image", title="Slide photo", data={
+                "asset_id": asset_id, "src": f"/api/lms/assets/{asset_id}",
+                "slide_photo": True, "caption": "", "alt": ""}))
+        if spoken:
+            data = {"html": "".join(f"<p>{html_lib.escape(p)}</p>" for p in spoken),
+                    "text": "\n\n".join(spoken), "narration_script": True,
+                    "spoken": []}                  # nothing is recorded yet
+            if slides:
+                lines, tables = deck.lesson_content(content)
+                data["deck"] = {"slides": slides, "placed": pictures,
+                                "seen": sorted({deck._digest(x) for x in lines}
+                                               | {deck._table_key(t) for t in tables})}
+            blocks.append(ExtractedBlock(block_type="notes", title="Narration", data=data))
+        if not blocks and checks:
+            blocks.append(checks[0])
+        out.append(ExtractedScene(
+            title=title[:200], description=members[0][1].description, blocks=blocks,
+            needs_review=any(s.needs_review for _, s in members)))
+    return ExtractedCourse(stage_id=extracted.stage_id, name=extracted.name,
+                           description=extracted.description, scenes=out,
+                           questions=extracted.questions)
+
+
 # ---------------------------------------------------------------------------
 # persistence
 # ---------------------------------------------------------------------------
-
-def _minutes(blocks: list[ExtractedBlock]) -> int:
-    words = sum(len(str(b.data.get("text") or "").split()) for b in blocks)
-    media = sum(2 for b in blocks if b.block_type in ("audio", "video"))
-    return max(1, round(words / 180) + media)
-
 
 def _remove_previous(db: Session, course: Course, key: str) -> None:
     for module in db.scalars(select(CourseModule).where(
@@ -520,13 +683,15 @@ def persist_course(db: Session, course: Course, extracted: ExtractedCourse, medi
             block.media_ref = None
 
     base = len(course.modules)
-    chunks = [extracted.scenes[i:i + MAX_LESSONS_PER_MODULE]
-              for i in range(0, len(extracted.scenes), MAX_LESSONS_PER_MODULE)]
+    # OpenMAIC's outline is a flat list of scenes (topics), with no chapters. Each scene
+    # becomes its own module, so every topic -- and the knowledge check -- is a separate,
+    # clearly labelled part of the course.
+    chunks = [[scene] for scene in extracted.scenes]
     for chunk_index, chunk in enumerate(chunks):
-        title = extracted.name if len(chunks) == 1 else f"{extracted.name} — part {chunk_index + 1}"
+        title = chunk[0].title or f"{extracted.name} — part {chunk_index + 1}"
         module = CourseModule(
             course_id=course.id, title=title[:200], position=base + chunk_index,
-            estimated_minutes=sum(_minutes(s.blocks) for s in chunk), is_published=True,
+            estimated_minutes=sum(lesson_minutes(s.blocks) for s in chunk), is_published=True,
             import_key=key)
         db.add(module)
         db.flush()
@@ -535,7 +700,7 @@ def persist_course(db: Session, course: Course, extracted: ExtractedCourse, medi
             lesson = Lesson(
                 module_id=module.id, title=scene.title, description=scene.description,
                 position=position, lesson_type="standard",
-                estimated_minutes=_minutes(scene.blocks), is_published=True,
+                estimated_minutes=lesson_minutes(scene.blocks), is_published=True,
                 needs_review=scene.needs_review)
             db.add(lesson)
             db.flush()
@@ -547,6 +712,10 @@ def persist_course(db: Session, course: Course, extracted: ExtractedCourse, medi
                     meta["original"] = source
                 if block.data.get("broken_media"):
                     meta["broken_media"] = True
+                if block.data.get("slide_photo") and block.data.get("asset_id"):
+                    photo = db.get(MediaAsset, int(block.data["asset_id"]))
+                    if photo:
+                        photo.lesson_id = lesson.id
                 db.add(ContentBlock(
                     lesson_id=lesson.id, block_type=block.block_type,
                     title=(block.title or None) and block.title[:300], data=block.data,
@@ -577,10 +746,12 @@ def persist_course(db: Session, course: Course, extracted: ExtractedCourse, medi
 def import_document(db: Session, course: Course, document: Any, *, source: Source,
                     uploaded_by_id: Optional[int], report: Optional[ImportReport] = None,
                     replace: bool = False, resolve_path: Optional[Callable[[str], Optional[str]]] = None,
-                    origin: str = "openmaic_document") -> ImportReport:
+                    origin: str = "openmaic_document", plan: Optional[dict] = None) -> ImportReport:
     report = report or ImportReport()
     report.source = origin
     extracted = extract_document(document, report)
+    if plan:
+        extracted = apply_plan(extracted, plan)
     media = MediaImporter(db, course, report, source=source, uploaded_by_id=uploaded_by_id,
                           resolve_path=resolve_path)
     return persist_course(db, course, extracted, media, report, replace=replace)

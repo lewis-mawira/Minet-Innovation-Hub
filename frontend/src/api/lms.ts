@@ -30,7 +30,7 @@ export interface LessonSummary {
   position: number; lesson_type: string; estimated_minutes: number;
   objectives: string[]; completion_rule: 'view' | 'assessment';
   status?: ProgressStatus;
-  is_published?: boolean; needs_review?: boolean;
+  is_published?: boolean; needs_review?: boolean; video_outdated?: boolean; video_updating?: boolean;
   blocks?: ContentBlock[];
 }
 
@@ -112,6 +112,13 @@ export interface QuestionView {
   options: { id: string; text: string }[]; marks: number; position: number;
   correct?: string[]; explanation?: string | null;
   is_ai_generated?: boolean;
+  source_check?: SourceCheck | null;
+}
+
+/** A quiz answer checked against the course documents. */
+export interface SourceCheck {
+  status: 'supported' | 'mismatch' | 'unsupported' | 'unverified' | 'confirmed';
+  message: string; documents_answer?: string[]; quotes?: string[]; note?: string;
 }
 
 export interface AttemptView {
@@ -174,6 +181,7 @@ export interface AdminCourse {
   tags: string[]; difficulty: string; target_audience: string | null;
   estimated_minutes: number; status: CourseStatus;
   origin: 'manual' | 'ai_generated'; ai_disclosure: string | null;
+  narrator_voice: string;
   pass_requires_assessments: boolean; version: number; owner_id: number;
   thumbnail: AssetBrief | null;
   published_at: string | null; created_at: string | null; updated_at: string | null;
@@ -207,6 +215,7 @@ export interface GenerationJob {
   material_ids: number[]; attempt_count: number; max_attempts: number;
   last_error: string | null; import_report: ImportReport | null;
   openmaic_job_id: string | null; openmaic_classroom_id: string | null;
+  ai_provider: string;
   requested_by_id: number;
   created_at: string | null; started_at: string | null; finished_at: string | null;
 }
@@ -219,6 +228,8 @@ export interface StudioSettings {
   max_archive_bytes: number;
   storage_backend: string;
   certificate_organisation: string;
+  ai_providers: AIProvider[];
+  default_ai_provider: string;
   openmaic: { reachable: boolean; detail: string };
   html_sanitizer: string;
   difficulties: string[];
@@ -310,6 +321,70 @@ export const STEP_LABEL: Record<string, string> = {
   generating_media: 'Producing media',
   importing: 'Importing into Minet',
   awaiting_export: 'Waiting for an export upload',
+  drafting_slides: 'Preparing the slides',
+  awaiting_approval: 'Waiting for your review',
+  approved: 'Creating the lessons',
   completed: 'Finished',
   failed: 'Failed',
 };
+
+export interface AIOutput {
+  title: string; description: string | null; question_count: number; warnings: string[];
+  reading_wpm: number; spoken_wpm: number; course_title: string;
+  scenes: {
+    number: number; title: string; description: string | null; pictures: number;
+    slides: { heading: string; points: string[]; table: string[][] | null; narration: string; picture: number | null }[];
+    reading_words: number; narration_words: number;
+    parts: { kind: 'slide' | 'narration' | 'other'; title: string; text: string }[];
+    questions: { prompt: string; kind: string; explanation: string | null;
+                 options: { text: string; correct: boolean }[] }[];
+  }[];
+}
+
+/** One of OpenMAIC's own AI providers that Minet can choose per generation. */
+export interface AIProvider {
+  key: string; label: string; model: string; fallback: string | null; enabled: boolean; note: string;
+}
+
+const PROVIDER_NAMES: Record<string, string> = { xenova: 'Xenova AI', gemini: 'Google Gemini' };
+
+export function providerLabel(settings: StudioSettings | null, key: string | null | undefined): string {
+  const k = key || 'xenova';
+  return settings?.ai_providers?.find((p) => p.key === k)?.label ?? PROVIDER_NAMES[k] ?? k;
+}
+
+export type MediaJobStatus = 'pending_approval' | 'queued' | 'processing' | 'completed'
+  | 'failed' | 'cancelled' | 'rejected';
+
+export interface MediaJob {
+  id: number; course_id: number; lesson_id: number | null;
+  kind: 'assemble_video' | 'fal_video' | 'uploaded_video' | 'renarrate'
+    | 'quiz_check' | 'plan_illustrations' | 'gemini_image' | 'uploaded_image';
+  provider: 'ffmpeg' | 'fal' | 'upload' | 'kokoro' | 'review' | 'gemini';
+  suggestions?: PictureSuggestion[] | null;
+  model: string | null; status: MediaJobStatus; message: string | null; prompt: string | null;
+  params: { duration?: number; resolution?: string } | null;
+  estimated_cost_usd: number | null; actual_cost_usd: number | null; last_error: string | null;
+  output_asset_id: number | null; video_url: string | null;
+  created_at: string | null; finished_at: string | null;
+}
+
+export interface MediaSettings {
+  ffmpeg: boolean;
+  fal: {
+    enabled: boolean; configured: boolean; model: string; max_seconds: number;
+    max_per_course: number; daily_limit_usd: number; require_approval: boolean;
+    default_resolution: string; prices: Record<string, number>; sandbox_url: string;
+  };
+  fal_spent_today_usd: number;
+  images: {
+    enabled: boolean; configured: boolean; model: string; daily_limit: number;
+    price_usd: number; used_today: number;
+  };
+  review_model: string | null;
+}
+
+export interface PictureSuggestion {
+  lesson_id?: number; title?: string; needed: boolean; reason: string;
+  concept: string; caption: string; prompt: string;
+}

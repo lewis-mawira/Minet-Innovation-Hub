@@ -559,13 +559,16 @@ def test_material_extension_gate_matches_openmaics_policy():
     assert not material_extension_supported("notes.rtf")
 
 
-def test_generation_is_refused_without_openmaic_configured(course):
+def test_generation_is_refused_without_openmaic_configured(course, monkeypatch):
+    # Force the unconfigured state: a developer's .env may point at a real OpenMAIC.
+    from app import config
+    monkeypatch.setattr(config, "OPENMAIC_BASE_URL", "")
     response = client.post(f"{ADMIN}/courses/{course['id']}/generate", json={
         "instructions": "Build a short course on claims triage from the handbook.",
         "material_ids": []})
-    # No OPENMAIC_BASE_URL in the test environment: an honest 503, not a fake success.
+    # Not configured: an honest 503, not a fake success.
     assert response.status_code == 503
-    assert "OPENMAIC_BASE_URL" in response.json()["detail"]
+    assert "not set up" in response.json()["detail"]
 
 
 def test_settings_reports_integration_capabilities_honestly():

@@ -3,7 +3,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Challenge, Experiment, Idea, LearningPath, LibraryItem
+from ..lms_models import Course
+from ..models import Challenge, Experiment, Idea, LibraryItem
 from ..security import get_current_user
 
 router = APIRouter(prefix="/api", tags=["search"])
@@ -26,9 +27,10 @@ def search(q: str = Query("", max_length=80), db: Session = Depends(get_db), use
     for e in db.scalars(select(Experiment).where(Experiment.owner_id == user.id, Experiment.title.ilike(like)).limit(3)):
         out.append({"type": "Experiment", "title": e.title, "subtitle": e.status,
                     "path": f"/workspace?record=experiment-{e.id}"})
-    for p in db.scalars(select(LearningPath).where(or_(LearningPath.title.ilike(like),
-                                                       LearningPath.description.ilike(like))).limit(3)):
-        out.append({"type": "Learning", "title": p.title, "subtitle": "Learning path", "path": f"/learn/paths/{p.id}"})
+    for c in db.scalars(select(Course).where(
+            Course.status == "published",
+            or_(Course.title.ilike(like), Course.summary.ilike(like))).limit(3)):
+        out.append({"type": "Learning", "title": c.title, "subtitle": "Course", "path": f"/learn/courses/{c.id}"})
     for item in db.scalars(select(LibraryItem).where(or_(LibraryItem.title.ilike(like),
                                                          LibraryItem.summary.ilike(like))).limit(3)):
         out.append({"type": "Library", "title": item.title, "subtitle": item.kind,

@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { BarChart3, Book, GraduationCap, Home, LayoutDashboard, LineChart, Lightbulb, Search, Wand2 } from 'lucide-react';
+import { Activity, BarChart3, Book, GraduationCap, Home, LayoutDashboard, LineChart, Lightbulb, Search, Wand2 } from 'lucide-react';
 import logo from '../assets/minet-logo-stacked.png';
 import { useApp } from '../state/AppContext';
 
@@ -9,7 +9,7 @@ const NAV = [
   { to: '/workspace', label: 'My ideas & experiments', icon: Lightbulb,
     active: (p: string) => p.startsWith('/workspace') || p.startsWith('/ideas') },
   { to: '/learn', label: 'Learn & connect', icon: Book,
-    active: (p: string) => p === '/learn' || p.startsWith('/learn/paths') },
+    active: (p: string) => p === '/learn' },
   { to: '/learn/courses', label: 'Innovation Academy', icon: GraduationCap,
     active: (p: string) => p.startsWith('/learn/courses') || p.startsWith('/learn/lessons')
       || p.startsWith('/learn/assessments') || p.startsWith('/learn/my-learning') },
@@ -25,6 +25,8 @@ const ADMIN_NAV = [
     active: (p: string) => p.startsWith('/admin/course-studio') },
   { to: '/admin/analytics', label: 'Learning analytics', icon: LineChart, permission: 'analytics:view',
     active: (p: string) => p.startsWith('/admin/analytics') },
+  { to: '/admin/engagement', label: 'Engagement', icon: Activity, permission: 'engagement:manage',
+    active: (p: string) => p.startsWith('/admin/engagement') },
 ];
 
 export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNavigate?: () => void }) {
