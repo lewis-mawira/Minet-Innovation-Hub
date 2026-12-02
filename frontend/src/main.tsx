@@ -8,6 +8,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import './styles/lms.css';
 import './styles/admin.css';
+import './styles/sidebar.css';
 import { App } from './App';
 import { AppProvider } from './state/AppContext';
 import { VerifyCertificate } from './pages/VerifyCertificate';

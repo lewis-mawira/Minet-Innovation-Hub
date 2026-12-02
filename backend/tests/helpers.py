@@ -1,4 +1,6 @@
 """Shared sign-in helpers. Tests run against the seeded database (python init_db.py --reset)."""
+import os
+
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -7,10 +9,12 @@ from app.main import app
 from app.models import User
 from app.security import hash_password
 
-ALEX = ("alex.mwangi@example.com", "Innovate2026")           # Employee
-PETER = ("peter.mutua@example.com", "Innovate2026")         # CourseAuthor
-AMINA = ("amina.hassan@example.com", "Innovate2026")        # LearningAdmin
-ADMIN = ("admin@example.com", "Admin2026Minet")             # InnovationAdmin
+# Passwords follow DEMO_USER_PASSWORD and ADMIN_PASSWORD when set (as in Docker), else the README defaults.
+_DEMO = os.environ.get("DEMO_USER_PASSWORD", "Innovate2026")
+ALEX = ("alex.mwangi@example.com", _DEMO)           # Employee
+PETER = ("peter.mutua@example.com", _DEMO)         # CourseAuthor
+AMINA = ("amina.hassan@example.com", _DEMO)        # LearningAdmin
+ADMIN = (os.environ.get("ADMIN_EMAIL", "admin@example.com"), os.environ.get("ADMIN_PASSWORD", "Admin2026Minet"))             # InnovationAdmin
 
 
 def login(email: str, password: str) -> TestClient:

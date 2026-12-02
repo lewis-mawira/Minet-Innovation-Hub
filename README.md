@@ -104,8 +104,14 @@ Four roles, each a superset of the one before. Permissions are enforced on the s
 - The activity log records sign-ins, ideas, learning, Academy activity (enrolment, lessons, assessments, certificates) and every admin action. It never records passwords.
 - Innovation admins are not ranked on the leaderboards.
 
-## Upgrading an existing database
-`alembic upgrade head` adds the sign-in and activity tables and renames the old `user`/`admin` roles. Existing people have no password afterwards, so run `python create_admin.py` once, then use the console to reset each person's password. For a throwaway database, `python init_db.py --reset` is simpler.
+## Using a database from an earlier version
+Give each copy of the app its own database (`DB_NAME` in `backend/.env`). Two versions sharing one database is the usual cause of "I signed in but cannot see the admin console" or an Academy page that errors.
+
+- **Database from the earlier admin-console version (V2) or another older copy:** run `python init_db.py` without `--reset`. It converts the old `admin`/`user` roles, widens `users.role`, adds any missing Academy tables, then compares the schema with the application. Only if they match does it mark the database as up to date. If it lists differences it leaves the database alone: back it up, then use a new `DB_NAME` or `python init_db.py --reset` (erases everything).
+- **Database managed with Alembic:** `alembic upgrade head`. Existing people have no password afterwards, so run `python create_admin.py you@example.com` once, then reset passwords from the console.
+- The API logs a warning at startup if any account has a role that gives it no permissions.
+- Do not run the older V2 code against a database this version has used; its `--reset` cannot drop the Academy tables.
+- Passwords with symbols (for example `CIA2026!!`) work in `.env`; they are URL-encoded for you.
 
 ## Assets and design notes
 - Images are placeholders. The Minet and Centre for Innovation and Analytics logo is `frontend/src/assets/minet-logo-stacked.png`, used on the sidebar, sign-in and certificate verification pages.

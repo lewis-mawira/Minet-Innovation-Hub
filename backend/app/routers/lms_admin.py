@@ -37,7 +37,7 @@ from ..storage import get_storage, sanitize_filename
 log = logging.getLogger("minet.lms.admin")
 router = APIRouter(prefix="/api/lms/admin", tags=["lms-admin"])
 
-DIFFICULTIES = ["Foundation", "Intermediate", "Advanced"]
+DIFFICULTIES = ["Foundation", "Intermediate", "Advanced", "Explorer", "Associate", "Practitioner", "Champion"]
 SENSITIVITIES = ["public", "internal", "confidential"]
 
 

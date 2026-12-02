@@ -30,7 +30,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (!res.ok) {
     const detail = data?.detail;
     const errors = detail && typeof detail === 'object' && detail.errors ? detail.errors : {};
-    const message = typeof detail === 'string' ? detail : 'Something went wrong. Please check the form and try again.';
+    const message = typeof detail === 'string' ? detail
+      : res.status >= 500 ? 'The server hit an error. Check the backend window for the details.'
+      : 'Something went wrong. Please check the form and try again.';
     throw new ApiError(res.status, message, errors);
   }
   return data as T;

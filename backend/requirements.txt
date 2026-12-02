@@ -13,3 +13,4 @@ alembic>=1.13           # schema migrations
 python-multipart>=0.0.9  # file uploads (UploadFile)
 bleach>=6.1             # HTML sanitisation of imported content
 reportlab>=4.1          # certificate PDFs
+pillow>=10.0          # course video and thumbnail tool (tools/make_course_video.py)
