@@ -11,7 +11,7 @@ Rules:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/lms", tags=["lms-assets"])
 
 INLINE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml",
                 "audio/mpeg", "audio/wav", "audio/mp4", "audio/aac", "audio/ogg",
-                "video/mp4", "video/webm", "application/pdf"}
+                "video/mp4", "video/webm", "text/vtt", "application/pdf"}
 
 SAFE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -58,8 +58,15 @@ def get_asset(asset_id: int, db: Session = Depends(get_db), user=Depends(get_cur
     headers = {
         **SAFE_HEADERS,
         "Content-Disposition": f'{disposition}; filename="{safe_name}"',
-        "Content-Length": str(asset.size_bytes),
     }
+    if hasattr(storage, "path"):
+        # Local storage: FileResponse answers HTTP Range requests, so learners can seek
+        # within lesson videos and narration (a plain stream cannot be seeked).
+        return FileResponse(storage.path(asset.storage_key),
+                            media_type=asset.mime_type or "application/octet-stream",
+                            headers=headers, content_disposition_type=disposition,
+                            filename=safe_name)
+    headers["Content-Length"] = str(asset.size_bytes)
     return StreamingResponse(storage.stream(asset.storage_key),
                              media_type=asset.mime_type or "application/octet-stream",
                              headers=headers)

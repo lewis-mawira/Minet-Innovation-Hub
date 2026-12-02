@@ -7,6 +7,7 @@ import '@fontsource/inter/700.css';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/lms.css';
+import './styles/engagement.css';
 import { App } from './App';
 import { AppProvider } from './state/AppContext';
 

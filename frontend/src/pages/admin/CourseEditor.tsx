@@ -56,7 +56,6 @@ export function CourseEditor() {
         <span className="small muted">
           {lessons} lesson{lessons === 1 ? '' : 's'}
           {data.version > 1 && ` • version ${data.version}`}
-          {data.origin === 'ai_generated' && ' • AI-assisted'}
         </span>
         {review > 0 && (
           <span className="status-pill status-pill--amber">{review} item{review === 1 ? '' : 's'} need review</span>
@@ -75,10 +74,16 @@ export function CourseEditor() {
         value={tab} onChange={setTab} />
 
       <div className="studiotab">
-        {tab === 'details' && <DetailsTab course={data} settings={settings.data} onSaved={refresh} />}
+        {tab === 'details' && (
+          <DetailsTab course={data} settings={settings.data} onSaved={refresh}
+                      onContinue={() => { setTab('generate'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+        )}
         {tab === 'generate' && <GenerateTab course={data} settings={settings.data} onChanged={refresh} />}
         {tab === 'content' && <ContentTab course={data} onChanged={refresh} />}
-        {tab === 'assessment' && <AssessmentTab course={data} onChanged={refresh} />}
+        {tab === 'assessment' && (
+          <AssessmentTab key={(data.assessments?.[0]?.questions ?? []).map((q) => q.id).join('-')}
+                         course={data} onChanged={refresh} />
+        )}
         {tab === 'publish' && <PublishTab course={data} onChanged={refresh} />}
       </div>
     </>

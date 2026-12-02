@@ -1,4 +1,7 @@
-import { Route, Routes } from 'react-router-dom';
+import { Notifications } from './pages/Notifications';
+import { NotificationPreferences } from './pages/NotificationPreferences';
+import { Engagement } from './pages/admin/Engagement';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { Home } from './pages/Home';
 import { Explore } from './pages/Explore';
@@ -6,8 +9,6 @@ import { ChallengeDetail } from './pages/ChallengeDetail';
 import { SubmitIdea } from './pages/SubmitIdea';
 import { Workspace } from './pages/Workspace';
 import { Learn } from './pages/Learn';
-import { PathDetail } from './pages/PathDetail';
-import { Courses } from './pages/Courses';
 import { CourseDetail } from './pages/CourseDetail';
 import { LessonPlayer } from './pages/LessonPlayer';
 import { AssessmentRunner } from './pages/AssessmentRunner';
@@ -32,8 +33,7 @@ export function App() {
         <Route path="ideas/new" element={<SubmitIdea />} />
         <Route path="workspace" element={<Workspace />} />
         <Route path="learn" element={<Learn />} />
-        <Route path="learn/paths/:id" element={<PathDetail />} />
-        <Route path="learn/courses" element={<Courses />} />
+        <Route path="learn/courses" element={<Navigate to="/learn#courses" replace />} />
         <Route path="learn/courses/:id" element={<CourseDetail />} />
         <Route path="learn/lessons/:id" element={<LessonPlayer />} />
         <Route path="learn/assessments/:id" element={<AssessmentRunner />} />
@@ -46,6 +46,9 @@ export function App() {
         <Route path="admin/course-studio" element={<CourseStudio />} />
         <Route path="admin/course-studio/:id" element={<CourseEditor />} />
         <Route path="admin/analytics" element={<Analytics />} />
+        <Route path="notifications" element={<Notifications />} />
+        <Route path="notifications/preferences" element={<NotificationPreferences />} />
+        <Route path="admin/engagement" element={<Engagement />} />
         <Route path="help" element={<Help />} />
         <Route path="*" element={<NotFound />} />
       </Route>

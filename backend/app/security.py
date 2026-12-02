@@ -37,7 +37,7 @@ AUTHOR_PERMISSIONS = LEARNER_PERMISSIONS | {
 }
 LEARNING_ADMIN_PERMISSIONS = AUTHOR_PERMISSIONS | {
     "course:publish", "course:archive", "certificate:issue", "certificate:revoke",
-    "analytics:view",
+    "analytics:view", "engagement:manage",
 }
 
 # Roles used once LMS_ENFORCE_ROLES is on.

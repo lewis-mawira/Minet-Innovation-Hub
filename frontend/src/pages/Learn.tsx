@@ -1,52 +1,49 @@
-import { FormEvent, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowRight, BarChart3, BookOpen, ChevronRight, FlaskConical, GraduationCap, Handshake,
-  Layers, type LucideIcon, Megaphone, PenTool, Search, Users } from 'lucide-react';
+import { FormEvent, useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { ArrowRight, ChevronRight } from 'lucide-react';
 import { ApiError, api, useApi } from '../api/client';
-import type { InnovationType, LearningData, PathCard } from '../api/types';
+import type { InnovationType, LearningData } from '../api/types';
 import { TYPE_DETAILS } from '../data/innovationTypes';
 import { useApp } from '../state/AppContext';
 import { PageHeader } from '../components/PageHeader';
 import { Modal } from '../components/Modal';
 import { ErrorMsg, Loading, ProgressBar } from '../components/Bits';
 import learnPhoto from '../assets/learn-hero.jpg';
+import { recordRecEvents, type RecItem, type Recommendations } from '../api/engagement';
+import { RecommendationSections } from '../components/engagement/RecommendationSections';
+import { CourseCatalog } from '../components/lms/CourseCatalog';
 
-const STATUS_LABEL: Record<PathCard['status'], string> = {
-  not_started: 'Not started', in_progress: 'In progress', completed: 'Completed',
-};
-const TOPIC_ICONS: [RegExp, LucideIcon][] = [
-  [/customer|client/i, Users], [/types? of innovation|doblin/i, Layers], [/experiment|validat|assumption/i, FlaskConical],
-  [/partner|business model/i, Handshake], [/proposition|solution/i, PenTool], [/problem|framing/i, Search],
-  [/data|evidence/i, BarChart3], [/story/i, Megaphone],
-];
-const iconFor = (title: string) => TOPIC_ICONS.find(([re]) => re.test(title))?.[1] ?? BookOpen;
-
-function Recommended({ p }: { p: PathCard }) {
-  const modules = p.modules_done > 0 ? `${p.modules_done} of ${p.modules_total} modules` : `${p.modules_total} modules`;
-  const Icon = iconFor(p.title);
+/** The course to pick up next, shown in the photo banner. */
+function ContinueHero({ item }: { item: RecItem }) {
+  const link = item.next_lesson ? `/learn/lessons/${item.next_lesson.id}` : `/learn/courses/${item.id}`;
+  const started = item.status === 'in_progress';
+  const label = started ? 'Continue learning' : 'Start learning';
   return (
-    <Link to={`/learn/paths/${p.id}`} className="card path">
-      <div className={`path__band path__band--${p.status}`}>
-        <span className="path__icon"><Icon size={20} /></span>
-        <span className="path__badge">{p.badge}</span>
+    <section className="hero hero--compact hero--continue">
+      <div className="hero__copy">
+        <div className="continue__head">
+          <span className="hero__eyebrow">{label}</span>
+          {item.lesson_count > 0 && (
+            <span className="small continue__module">{item.lesson_count} lesson{item.lesson_count === 1 ? '' : 's'}</span>
+          )}
+        </div>
+        <h2>{item.title}{started && <> • {item.progress_percent}% complete</>}</h2>
+        {item.next_lesson && <p>Up next: {item.next_lesson.title}</p>}
+        {started && <ProgressBar percent={item.progress_percent} dark />}
+        <div className="hero__actions">
+          <Link to={link} className="btn btn--primary"
+                onClick={() => void recordRecEvents([{ item_id: item.id, section: 'continue', event: 'click' }])}>
+            {label} <ArrowRight size={14} />
+          </Link>
+        </div>
       </div>
-      <div className="path__body">
-        <span className="small muted">{STATUS_LABEL[p.status]}</span>
-        <h3>{p.title}</h3>
-        <p className="muted">{p.description}</p>
-        <span className="small muted">{p.footer}</span>
-        {p.status === 'in_progress' && <ProgressBar percent={p.percent} />}
-      </div>
-      <div className="path__footrow">
-        <span className="small muted">{modules}</span>
-        <span className="cta cta--caps">{p.cta} <ArrowRight size={14} /></span>
-      </div>
-    </Link>
+      <img className="hero__photo" src={learnPhoto} alt="Colleagues learning together at a computer" />
+    </section>
   );
 }
 
 export function Learn() {
-  const { user, reference } = useApp();
+  const { reference } = useApp();
   const { data, error, loading, reload } = useApi<LearningData>('/learning');
   const [activeType, setActiveType] = useState<InnovationType | null>(null);
   const [mentor, setMentor] = useState(false);
@@ -54,7 +51,13 @@ export function Learn() {
   const [message, setMessage] = useState('');
   const [mentorErr, setMentorErr] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
-  const first = user.name.split(' ')[0];
+  const recs = useApi<Recommendations>('/engagement/me/recommendations');
+  const current = recs.data?.sections.find((s) => s.key === 'continue')?.items[0];
+  const others = (recs.data?.sections ?? []).filter((s) => s.key !== 'continue');
+  const { hash } = useLocation();
+  useEffect(() => {   // old /learn/courses links land on the catalogue
+    if (hash === '#courses') document.getElementById('courses')?.scrollIntoView({ behavior: 'smooth' });
+  }, [hash, recs.data]);
 
   async function submitMentor(e: FormEvent) {
     e.preventDefault(); setMentorErr(null);
@@ -65,58 +68,16 @@ export function Learn() {
 
   return (
     <>
-      <PageHeader title="Learn & connect"
-                  subtitle="The Innovation Academy: practical capabilities for the challenges and initiatives you are working on." />
+      <PageHeader title="Learn & connect" />
+      {current && <ContinueHero item={current} />}
+      {others.length > 0 && (
+        <RecommendationSections sections={others} limit={3} onChanged={recs.reload} />
+      )}
+      <CourseCatalog />
       {error && <ErrorMsg text={error} />}
       {loading && !data && <Loading />}
       {data && (
         <>
-          {data.continue && (
-            <section className="hero hero--compact">
-              <div className="hero__copy">
-                <div className="continue__head">
-                  <span className="hero__eyebrow">Continue learning</span>
-                  <span className="small continue__module">{data.continue.modules_done} of {data.continue.modules_total} modules</span>
-                </div>
-                <h2>{data.continue.title} • {data.continue.percent}% complete</h2>
-                {data.continue.recommended_for && <p>Recommended for {data.continue.recommended_for}</p>}
-                <ProgressBar percent={data.continue.percent} dark />
-                <div className="hero__actions">
-                  <Link to={`/learn/paths/${data.continue.id}`} className="btn btn--primary">Continue learning <ArrowRight size={14} /></Link>
-                </div>
-              </div>
-              <img className="hero__photo" src={learnPhoto} alt="Colleagues learning together at a computer" />
-            </section>
-          )}
-
-          <Link to="/learn/courses" className="card academybar">
-            <span className="academybar__icon"><GraduationCap size={20} /></span>
-            <span className="academybar__text">
-              <strong>Innovation Academy</strong>
-              <em>Full courses with lessons, assessments and a Minet certificate.</em>
-            </span>
-            <span className="cta cta--caps">Browse courses <ArrowRight size={14} /></span>
-          </Link>
-
-          <h2 className="h2">Recommended for {first}</h2>
-          <div className="grid-3">{data.recommended.map((p) => <Recommended key={p.id} p={p} />)}</div>
-
-          <h2 className="h2">Build the capability you need next</h2>
-          <div className="grid-2">
-            {data.next.map((p) => {
-              const Icon = iconFor(p.title);
-              return (
-                <Link key={p.id} to={`/learn/paths/${p.id}`} className="card nextpath">
-                  <span className={`path__icon path__icon--${p.status}`}><Icon size={20} /></span>
-                  <div className="nextpath__body">
-                    <h3>{p.title}</h3><p className="muted">{p.description}</p>
-                    <span className="cta cta--caps">{p.cta} <ArrowRight size={14} /></span>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-
           <section id="types" className="card types-card">
             <h2>Discover the ten types of innovation</h2>
             <p className="muted">One initiative can combine several innovation types and has one primary strategic horizon. Select a type to see what it means.</p>

@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Search } from 'lucide-react';
-import { useApi } from '../api/client';
-import type { CatalogResponse, ProgressStatus } from '../api/lms';
-import { PageHeader } from '../components/PageHeader';
-import { CourseGrid } from '../components/lms/CourseCard';
-import { ErrorMsg, Loading, Tabs } from '../components/Bits';
+import { useApi } from '../../api/client';
+import type { CatalogResponse, ProgressStatus } from '../../api/lms';
+import { CourseGrid } from './CourseCard';
+import { ErrorMsg, Loading, Tabs } from '../Bits';
 
 type Filter = 'all' | ProgressStatus;
 
@@ -16,7 +15,8 @@ const TABS: { id: Filter; label: string }[] = [
   { id: 'not_started', label: 'Not started' },
 ];
 
-export function Courses() {
+/** The course catalogue: search, status tabs, category filter and the course grid. */
+export function CourseCatalog() {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
@@ -29,11 +29,11 @@ export function Courses() {
   const { data, error, loading } = useApi<CatalogResponse>(`/lms/catalog?${params}`);
 
   return (
-    <>
-      <PageHeader title="Innovation Academy"
-                  subtitle="Practical courses built around the challenges and initiatives you are working on."
-                  back={{ to: '/learn', label: 'Learn & connect' }} />
-
+    <section id="courses" className="catalog" aria-labelledby="courses-title">
+      <div className="records__head">
+        <h2 className="h2 h2--tight" id="courses-title">Courses</h2>
+        <Link to="/learn/my-learning" className="cta">My learning <ArrowRight size={14} /></Link>
+      </div>
       <section className="card finder">
         <form className="finder__search" onSubmit={(e) => { e.preventDefault(); setQuery(search); }}>
           <Search size={16} strokeWidth={1.75} />
@@ -57,23 +57,20 @@ export function Courses() {
 
       {error && <ErrorMsg text={error} />}
       {loading && !data && <Loading text="Loading courses..." />}
-
       {data && (
         <>
-          <div className="records__head">
-            <h2 className="h2 h2--tight">
-              {data.total} course{data.total === 1 ? '' : 's'}
-              {query.trim() && <> matching &ldquo;{query.trim()}&rdquo;</>}
-            </h2>
-            <Link to="/learn/my-learning" className="cta">My learning <ArrowRight size={14} /></Link>
-          </div>
+          {query.trim() && (
+            <p className="small muted">
+              {data.total} course{data.total === 1 ? '' : 's'} matching &ldquo;{query.trim()}&rdquo;
+            </p>
+          )}
           <CourseGrid
             courses={data.courses}
             empty={query.trim() || category || filter !== 'all'
               ? 'No courses match these filters yet.'
-              : 'No courses have been published yet. Published courses will appear here.'} />
+              : 'No courses have been published yet.'} />
         </>
       )}
-    </>
+    </section>
   );
 }

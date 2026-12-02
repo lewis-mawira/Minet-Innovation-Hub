@@ -64,8 +64,9 @@ log = logging.getLogger("minet.openmaic")
 
 # Formats OpenMAIC's material-upload policy accepts, by extension.
 SUPPORTED_MATERIAL_EXTENSIONS = {
-    "pdf", "pptx", "docx", "xlsx", "png", "jpg", "jpeg", "webp", "txt", "md",
-    "markdown", "csv", "mp4", "mov", "webm", "mp3", "wav", "m4a", "aac",
+    # What works end to end: OpenMAIC reads PDF/TXT/Markdown itself; Minet converts Word,
+    # PowerPoint and CSV to text before sending (see material_convert.py).
+    "pdf", "docx", "pptx", "txt", "md", "markdown", "csv",
 }
 
 TERMINAL_STATUSES = {"succeeded", "failed"}
@@ -272,6 +273,18 @@ class OpenMAICClient:
 
     # -- capability probe ---------------------------------------------------
 
+    def material_extensions(self) -> set[str]:
+        """Extensions this OpenMAIC can extract (GET /api/generate-classroom/capabilities).
+        Falls back to the formats every build reads when the route is unavailable."""
+        try:
+            data = _unwrap(self._request("GET", "/api/generate-classroom/capabilities",
+                                         headers=self._headers({}), timeout=15))
+            exts = {e.lower() for f in (data.get("materials") or {}).get("formats", [])
+                    for e in f.get("extensions", [])}
+            return exts or {".pdf", ".txt", ".md", ".markdown"}
+        except OpenMAICError:
+            return {".pdf", ".txt", ".md", ".markdown"}
+
     def health(self) -> dict:
         """Best-effort reachability check for the admin UI."""
         try:
@@ -323,6 +336,36 @@ class OpenMAICClient:
         payload = self._request("POST", "/api/generate-classroom", json=body,
                                 headers=self._headers({"content-type": "application/json"}))
         return self._to_job(payload)
+
+    def select_llm(self, provider: dict | None) -> dict:
+        """Choose which of OpenMAIC's own providers the next run uses.
+
+        PUT /api/model-config {revision, change}. `provider=None` (or one without a model)
+        clears the workspace override, so OpenMAIC uses its server default from
+        openmaic.yml -- for Minet that is Xenova, untouched. Otherwise the `llm` slot is
+        set to the provider's model (with a fallback from the same provider only).
+        OpenMAIC reads this slot at every step, so callers must not switch while a run is
+        in progress; Minet's worker serialises runs to guarantee that.
+        """
+        if provider and provider.get("model"):
+            assignment: Any = ({"model": provider["model"], "fallback": provider["fallback"]}
+                               if provider.get("fallback") else provider["model"])
+            change: dict = {"kind": "slots", "set": {"llm": assignment}}
+        else:
+            change = {"kind": "slots", "clear": ["llm"]}
+        for attempt in range(2):
+            current = _unwrap(self._request("GET", "/api/model-config", headers=self._headers(),
+                                            timeout=20))
+            try:
+                return _unwrap(self._request(
+                    "PUT", "/api/model-config", timeout=20,
+                    json={"revision": current.get("revision"), "change": change},
+                    headers=self._headers({"content-type": "application/json"})))
+            except OpenMAICError as exc:   # 409: settings changed between GET and PUT
+                if attempt == 0 and "changed" in str(exc).lower():
+                    continue
+                raise
+        raise OpenMAICError("Could not select the AI provider in OpenMAIC.", retryable=True)
 
     def get_job(self, job_id: str) -> GenerationJobView:
         payload = self._request("GET", f"/api/generate-classroom/{job_id}",

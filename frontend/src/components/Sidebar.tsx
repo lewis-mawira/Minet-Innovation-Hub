@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowRight, BarChart3, Book, GraduationCap, Home, Lightbulb, Search, Sparkles,
-  Wand2 } from 'lucide-react';
+import { ArrowRight, BarChart3, Book, Home, Lightbulb, Search, Sparkles,
+  Activity, Wand2 } from 'lucide-react';
 import logo from '../assets/minet-logo.png';
 
 const NAV = [
@@ -9,17 +9,16 @@ const NAV = [
   { to: '/workspace', label: 'My ideas & experiments', icon: Lightbulb,
     active: (p: string) => p.startsWith('/workspace') || p.startsWith('/ideas') },
   { to: '/learn', label: 'Learn & connect', icon: Book,
-    active: (p: string) => p === '/learn' || p.startsWith('/learn/paths') },
-  { to: '/learn/courses', label: 'Innovation Academy', icon: GraduationCap,
-    active: (p: string) => p.startsWith('/learn/courses') || p.startsWith('/learn/lessons')
-      || p.startsWith('/learn/assessments') || p.startsWith('/learn/my-learning') },
+    active: (p: string) => p.startsWith('/learn') },
   { to: '/knowledge', label: 'Knowledge & impact', icon: BarChart3, active: (p: string) => p.startsWith('/knowledge') },
 ];
 
 // Kept separate so it can move into the admin portal later without touching NAV.
 const ADMIN_NAV = [
   { to: '/admin/course-studio', label: 'AI Course Studio', icon: Wand2,
-    active: (p: string) => p.startsWith('/admin') },
+    active: (p: string) => p.startsWith('/admin/course-studio') || p.startsWith('/admin/analytics') },
+  { to: '/admin/engagement', label: 'Engagement', icon: Activity,
+    active: (p: string) => p.startsWith('/admin/engagement') },
 ];
 
 export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNavigate?: () => void }) {

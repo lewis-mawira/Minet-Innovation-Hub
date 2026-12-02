@@ -4,6 +4,10 @@ import { ArrowRight, ChevronRight } from 'lucide-react';
 import homePhoto from '../assets/home-hero.jpg';
 import { useApi } from '../api/client';
 import type { HomeData, LeaderboardData } from '../api/types';
+import type { EngagementSummary, Opportunities as OppData, Recommendations } from '../api/engagement';
+import { Journey } from '../components/engagement/Journey';
+import { RecommendationSections } from '../components/engagement/RecommendationSections';
+import { Opportunities, RecentActivity } from '../components/engagement/Opportunities';
 import { useApp } from '../state/AppContext';
 import { PageHeader } from '../components/PageHeader';
 import { PortfolioHorizons } from '../components/PortfolioHorizons';
@@ -21,6 +25,11 @@ export function Home() {
   const [tab, setTab] = useState<'learning' | 'ideas'>('learning');
   const lb = useApi<LeaderboardData>(`/leaderboard?tab=${tab}&limit=3`);
   const first = user.name.split(' ')[0];
+  const journey = useApi<EngagementSummary>('/engagement/me');
+  const recs = useApi<Recommendations>('/engagement/me/recommendations');
+  const opps = useApi<OppData>('/engagement/me/opportunities');
+  // The journey panel already shows the next lesson; Home keeps to two more sections.
+  const homeSections = (recs.data?.sections ?? []).filter((s) => s.key !== 'continue');
 
   return (
     <>
@@ -38,6 +47,13 @@ export function Home() {
         </div>
         <img className="hero__photo" src={homePhoto} alt="Colleagues mapping out ideas on a whiteboard" />
       </section>
+
+      {journey.data && (
+        <Journey name={journey.data.name} streak={journey.data.streak} recs={recs.data} />
+      )}
+      {homeSections.length > 0 && (
+        <RecommendationSections sections={homeSections} limit={2} onChanged={recs.reload} />
+      )}
 
       <PortfolioHorizons />
 
@@ -114,6 +130,13 @@ export function Home() {
         </section>
       </div>
 
+      {(opps.data || journey.data) && (
+        <div className="engage-split">
+          {opps.data && <Opportunities data={opps.data} />}
+          {journey.data && <RecentActivity items={journey.data.recent_activity} />}
+        </div>
+      )}
+
       <div className="contrib">
         <div>
           <h2 className="h2 h2--tight">Where you can contribute</h2>
@@ -130,7 +153,7 @@ export function Home() {
             </Link>
             <Link to="/learn" className="linklist__item">
               <div><strong>Learn and connect</strong>
-                <span>Build practical skills and find people to collaborate with • Innovation Academy</span></div>
+                <span>Build practical skills and find people to collaborate with • Courses and mentors</span></div>
               <ChevronRight size={16} />
             </Link>
           </div>

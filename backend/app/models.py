@@ -75,6 +75,10 @@ class Challenge(Base):
     background: Mapped[Optional[str]] = mapped_column(Text)
     success_looks_like: Mapped[Optional[str]] = mapped_column(Text)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    # Optional window, used by the engagement engine for "new challenge" and
+    # "closing soon" nudges. Null = no announcement / no deadline.
+    opens_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    closes_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
     horizon: Mapped[Horizon] = relationship()
     types: Mapped[list[InnovationType]] = relationship(

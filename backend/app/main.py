@@ -4,8 +4,8 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routers import (challenges, home, ideas, knowledge, leaderboard, learning,
-                      lms_admin, lms_analytics, lms_assessments, lms_assets,
+from .routers import (challenges, engagement, home, ideas, knowledge, leaderboard, learning,
+                      lms_admin, lms_analytics, lms_assessments, lms_assets, lms_media,
                       lms_catalog, lms_certificates, reference, search)
 
 logging.basicConfig(
@@ -20,5 +20,5 @@ app.add_middleware(
 )
 for module in (reference, home, challenges, ideas, learning, leaderboard, knowledge, search,
                lms_catalog, lms_assessments, lms_certificates, lms_assets,
-               lms_admin, lms_analytics):
+               lms_admin, lms_analytics, lms_media, engagement):
     app.include_router(module.router)

@@ -27,7 +27,10 @@ def test_home_matches_wireframe():
     h = get("/api/home")["tiles"]
     assert h["ideas"]["count"] >= 2 and h["experiments"]["count"] == 2
     assert h["experiments"]["next_review"] == "18 Nov"
-    assert h["learning"]["percent"] == 40 and h["next_actions"]["count"] == 3
+    # Learning shows real courses only, never the sample learning paths.
+    assert "path" not in h["learning"]["in_progress_text"]
+    assert h["learning"]["title"] != "Understand customer needs and opportunities"
+    assert h["next_actions"]["count"] == len(h["next_actions"]["items"]) >= 2
 
 
 def test_leaderboards():

@@ -7,6 +7,7 @@ reach it.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import secrets
 from datetime import datetime
@@ -16,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import config
+from .media import narration
 from .lms_models import (Assessment, AssessmentAttempt, AssessmentQuestion, Certificate,
                          ContentBlock, Course, CourseModule, Enrollment, Lesson,
                          LessonProgress)
@@ -72,6 +74,42 @@ def course_required_assessments(db: Session, course_id: int) -> list[Assessment]
             Assessment.course_id == course_id,
             Assessment.is_required_for_completion.is_(True),
             Assessment.is_published.is_(True))))
+
+
+READ_WORDS_PER_MINUTE = 180
+SPOKEN_WORDS_PER_MINUTE = 150
+
+
+def lesson_minutes(blocks) -> int:
+    """About how long a lesson takes a learner, in whole minutes (rounded up).
+
+    A video of known length is the lesson: its narration and slides say the same thing, so
+    they are not counted again. Without one, it is the longer of reading the text and
+    listening to the narration (however many audio clips that is split into)."""
+    video_seconds = sum(float((b.data or {}).get("duration") or 0)
+                        for b in blocks if b.block_type == "video")
+    if video_seconds > 0:
+        return max(1, math.ceil(video_seconds / 60))
+    script = narration.script_block(blocks)
+    reading = sum(len(str((b.data or {}).get("text") or "").split())
+                  for b in blocks if b is not script)
+    listening = len(" ".join(narration.paragraphs_of(script)).split())
+    other_media = sum(2 for b in blocks if b.block_type in ("audio", "video")
+                      and not narration.is_clip(b))
+    minutes = max(reading / READ_WORDS_PER_MINUTE, listening / SPOKEN_WORDS_PER_MINUTE)
+    return max(1, math.ceil(minutes) + other_media)
+
+
+def refresh_durations(db: Session, lesson: Lesson) -> None:
+    """Bring the lesson, module and course lengths in line with the lesson's content."""
+    db.flush()
+    lesson.estimated_minutes = lesson_minutes(narration.lesson_blocks(db, lesson.id))
+    db.flush()
+    module = db.get(CourseModule, lesson.module_id)
+    module.estimated_minutes = int(db.scalar(
+        select(func.coalesce(func.sum(Lesson.estimated_minutes), 0))
+        .where(Lesson.module_id == module.id)) or 0)
+    recalculate_course_duration(db, db.get(Course, module.course_id))
 
 
 def recalculate_course_duration(db: Session, course: Course) -> None:

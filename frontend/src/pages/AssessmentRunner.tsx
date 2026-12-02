@@ -33,7 +33,7 @@ export function AssessmentRunner() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const back = { to: '/learn/courses', label: 'Innovation Academy' };
+  const back = { to: '/learn', label: 'Learn & connect' };
   if (error) return <><PageHeader title="Assessment" back={back} /><ErrorMsg text={error} /></>;
   if (loading || !data) return <><PageHeader title="Assessment" back={back} /><Loading /></>;
 

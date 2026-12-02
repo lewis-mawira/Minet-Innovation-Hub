@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { BookOpen, Clock, Sparkles } from 'lucide-react';
+import { Clock } from 'lucide-react';
+import minetLogo from '../../assets/minet-logo.png';
 import { ProgressBar } from '../Bits';
 import { formatMinutes, PROGRESS_LABEL, type CourseCardData } from '../../api/lms';
 
@@ -7,15 +8,10 @@ export function CourseCard({ course }: { course: CourseCardData }) {
   const duration = formatMinutes(course.estimated_minutes);
   return (
     <Link to={`/learn/courses/${course.id}`} className="card coursecard">
-      <div className="coursecard__media">
+      <div className={`coursecard__media ${course.thumbnail ? '' : 'coursecard__media--brand'}`}>
         {course.thumbnail
           ? <img src={course.thumbnail.url} alt="" loading="lazy" />
-          : <span className="coursecard__placeholder"><BookOpen size={22} strokeWidth={1.5} /></span>}
-        {course.origin === 'ai_generated' && (
-          <span className="coursecard__ai" title="Parts of this course were generated with AI and reviewed before publication">
-            <Sparkles size={11} /> AI-assisted
-          </span>
-        )}
+          : <img src={minetLogo} alt="" />}
       </div>
       <div className="coursecard__body">
         <span className="small muted coursecard__eyebrow">

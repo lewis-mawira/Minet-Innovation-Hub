@@ -1,12 +1,15 @@
+import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
-import { useApi } from '../api/client';
+import { api, useApi } from '../api/client';
 import type { ChallengeDetailData } from '../api/types';
 import { PageHeader } from '../components/PageHeader';
 import { ErrorMsg, Loading, StatusPill } from '../components/Bits';
 
 export function ChallengeDetail() {
   const { id } = useParams();
+  // Lets the engagement engine follow up ("still thinking about this challenge?").
+  useEffect(() => { if (id) void api.post(`/engagement/challenges/${id}/view`).catch(() => undefined); }, [id]);
   const { data: c, error, loading } = useApi<ChallengeDetailData>(`/challenges/${id}`);
   const back = { to: '/explore', label: 'All challenges' };
 

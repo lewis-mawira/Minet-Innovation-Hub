@@ -6,8 +6,11 @@ name so it cannot be reached by accident from a learner route.
 """
 from __future__ import annotations
 
+import re
+
 from typing import Optional
 
+from .media import narration
 from .lms_models import (Assessment, AssessmentAttempt, AssessmentQuestion, Certificate,
                          ContentBlock, Course, CourseModule, Enrollment, GenerationJob,
                          Lesson, MediaAsset, SourceMaterial)
@@ -129,6 +132,7 @@ def course_admin_payload(course: Course, *, thumbnail: Optional[MediaAsset] = No
         "status": course.status,
         "origin": course.origin,
         "ai_disclosure": course.ai_disclosure,
+        "narrator_voice": narration.course_voice(course),
         "pass_requires_assessments": course.pass_requires_assessments,
         "version": course.version,
         "owner_id": course.owner_id,
@@ -154,6 +158,16 @@ def material_payload(material: SourceMaterial) -> dict:
     }
 
 
+
+_AI_NAMES = re.compile(r"open\s?maic|xenova(?: ai)?|google gemini|gemini(?:[-\w.]*)|deepseek[-\w.]*|glm-[\w.]+",
+                       re.IGNORECASE)
+
+
+def _neutral(text):
+    """Administrators do not need to know which AI service or model is behind a message."""
+    return _AI_NAMES.sub("the AI service", text) if text else text
+
+
 def job_payload(job: GenerationJob) -> dict:
     return {
         "id": job.id,
@@ -161,13 +175,14 @@ def job_payload(job: GenerationJob) -> dict:
         "status": job.status,
         "progress": job.progress,
         "step": job.step,
-        "message": job.message,
+        "message": _neutral(job.message),
         "instructions": job.instructions,
         "material_ids": job.material_ids or [],
         "attempt_count": job.attempt_count,
         "max_attempts": job.max_attempts,
-        "last_error": job.last_error,
+        "last_error": _neutral(job.last_error),
         "import_report": job.import_report,
+        "ai_provider": job.ai_provider or "xenova",
         "openmaic_job_id": job.openmaic_job_id,
         "openmaic_classroom_id": job.openmaic_classroom_id,
         "requested_by_id": job.requested_by_id,
@@ -197,6 +212,7 @@ def question_admin_payload(question: AssessmentQuestion) -> dict:
         "explanation": question.explanation,
         "is_ai_generated": question.is_ai_generated,
         "reviewed_by_id": question.reviewed_by_id,
+        "source_check": question.source_check,
     }
 
 

@@ -3,9 +3,11 @@ import { Image as ImageIcon, Upload } from 'lucide-react';
 import { ApiError, api } from '../../../api/client';
 import type { AdminCourse, StudioSettings } from '../../../api/lms';
 import { ErrorMsg } from '../../../components/Bits';
+import { VoicePicker } from '../../../components/lms/VoicePicker';
 
-export function DetailsTab({ course, settings, onSaved }: {
+export function DetailsTab({ course, settings, onSaved, onContinue }: {
   course: AdminCourse; settings: StudioSettings | null; onSaved: (message?: string) => void;
+  onContinue: () => void;
 }) {
   const [form, setForm] = useState({
     title: course.title,
@@ -45,6 +47,7 @@ export function DetailsTab({ course, settings, onSaved }: {
         pass_requires_assessments: form.pass_requires_assessments,
       });
       onSaved('Details saved.');
+      onContinue();   // next step: source material and AI generation
     } catch (err) {
       if (err instanceof ApiError) {
         setErrors(err.errors);
@@ -80,7 +83,6 @@ export function DetailsTab({ course, settings, onSaved }: {
         <label htmlFor="d-summary">Short summary</label>
         <input id="d-summary" value={form.summary} maxLength={400}
                onChange={(e) => set('summary', e.target.value)} />
-        <p className="field__hint">Shown in the catalogue. Required before publishing.</p>
         {errors.summary && <p className="field__error">{errors.summary}</p>}
       </div>
 
@@ -110,7 +112,6 @@ export function DetailsTab({ course, settings, onSaved }: {
           <label htmlFor="d-minutes">Estimated minutes</label>
           <input id="d-minutes" type="number" min={0} value={form.estimated_minutes}
                  onChange={(e) => set('estimated_minutes', Number(e.target.value))} />
-          <p className="field__hint">Recalculated from lessons when you publish.</p>
         </div>
       </div>
 
@@ -124,14 +125,12 @@ export function DetailsTab({ course, settings, onSaved }: {
         <label htmlFor="d-tags">Tags</label>
         <input id="d-tags" value={form.tags} onChange={(e) => set('tags', e.target.value)}
                placeholder="claims, triage, process" />
-        <p className="field__hint">Comma separated.</p>
       </div>
 
       <div className="field">
         <label htmlFor="d-objectives">Learning objectives</label>
-        <textarea id="d-objectives" rows={5} value={form.objectives}
+        <textarea id="d-objectives" rows={5} value={form.objectives} placeholder="One objective per line"
                   onChange={(e) => set('objectives', e.target.value)} />
-        <p className="field__hint">One per line. Used in the AI brief and shown to learners.</p>
       </div>
 
       <div className="field">
@@ -141,10 +140,11 @@ export function DetailsTab({ course, settings, onSaved }: {
           <span className="check__box" aria-hidden="true" />
           <span>
             Require every assessment to be passed before the course counts as complete
-            <em className="field__hint">Turn off for an informational course with no graded check.</em>
           </span>
         </label>
       </div>
+
+      <VoicePicker course={course} onSaved={() => onSaved()} />
 
       <div className="field">
         <span className="field__label">Course thumbnail</span>

@@ -57,6 +57,38 @@ OPENMAIC_MAX_ACTIVE_RUNS = _int("OPENMAIC_MAX_ACTIVE_RUNS", 2)
 OPENMAIC_JOB_TIMEOUT_SECONDS = _int("OPENMAIC_JOB_TIMEOUT_SECONDS", 45 * 60)
 OPENMAIC_POLL_SECONDS = _int("OPENMAIC_POLL_SECONDS", 15)
 
+# --- AI providers inside OpenMAIC ---------------------------------------------
+#
+# OpenMAIC owns the model calls; Minet only chooses which of OpenMAIC's configured
+# providers a generation uses, by setting OpenMAIC's `llm` slot before the run starts.
+#   xenova  The existing office gateway, configured in openmaic.yml as the server
+#           default. Choosing it clears any override, so it IS the untouched config.
+#   gemini  Google Gemini, added in openmaic.yml as provider "gemini" (GOOGLE_API_KEY
+#           lives in OpenMAIC's .env.local, never in Minet).
+
+def _provider(key: str, label: str, model: str, fallback: str, enabled: bool,
+              note: str) -> dict:
+    return {"key": key, "label": label, "model": model, "fallback": fallback or None,
+            "enabled": enabled, "note": note}
+
+
+OPENMAIC_DEFAULT_PROVIDER = os.getenv("OPENMAIC_DEFAULT_PROVIDER", "xenova")
+OPENMAIC_PROVIDERS = {
+    "xenova": _provider(
+        "xenova", "Xenova AI", os.getenv("OPENMAIC_XENOVA_MODEL", "xeai:deepseek-v4.1-flash"),
+        os.getenv("OPENMAIC_XENOVA_FALLBACK", "xeai:glm-5.3-flash"),
+        _flag("XENOVA_ENABLED", True), "Existing provider"),
+    "gemini": _provider(
+        "gemini", "Google Gemini", os.getenv("OPENMAIC_GEMINI_MODEL", "gemini:gemini-3.8-flash"),
+        os.getenv("OPENMAIC_GEMINI_FALLBACK", "gemini:gemini-3.6-flash"),
+        _flag("GEMINI_ENABLED", False), "Free tier: may be slow or busy at peak times"),
+}
+
+
+def enabled_providers() -> list[dict]:
+    return [p for p in OPENMAIC_PROVIDERS.values() if p["enabled"]]
+
+
 # --- Worker ----------------------------------------------------------------
 
 WORKER_IDLE_SECONDS = _int("WORKER_IDLE_SECONDS", 5)
@@ -89,4 +121,6 @@ def public_settings() -> dict:
         "max_archive_bytes": MAX_ARCHIVE_BYTES,
         "storage_backend": STORAGE_BACKEND,
         "certificate_organisation": CERTIFICATE_ORGANISATION,
+        "ai_providers": [{k: v for k, v in p.items()} for p in OPENMAIC_PROVIDERS.values()],
+        "default_ai_provider": OPENMAIC_DEFAULT_PROVIDER,
     }

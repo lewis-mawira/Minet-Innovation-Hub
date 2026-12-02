@@ -2,13 +2,18 @@ import { Link } from 'react-router-dom';
 import { Award, Download, ShieldCheck } from 'lucide-react';
 import { useApi } from '../api/client';
 import { formatDate, type MyLearningResponse } from '../api/lms';
+import type { Recommendations } from '../api/engagement';
+import { RecommendationSections } from '../components/engagement/RecommendationSections';
 import { PageHeader } from '../components/PageHeader';
 import { CourseGrid } from '../components/lms/CourseCard';
 import { ErrorMsg, Loading } from '../components/Bits';
 
 export function MyLearning() {
   const { data, error, loading } = useApi<MyLearningResponse>('/lms/me/learning');
-  const back = { to: '/learn/courses', label: 'Innovation Academy' };
+  const back = { to: '/learn', label: 'Learn & connect' };
+  const recs = useApi<Recommendations>('/engagement/me/recommendations');
+  // In-progress courses are listed below already, so "continue" is not repeated.
+  const recSections = (recs.data?.sections ?? []).filter((s) => s.key !== 'continue');
 
   return (
     <>
@@ -65,7 +70,7 @@ export function MyLearning() {
             <div className="card empty">
               <strong>You have not started a course yet.</strong>
               <p className="muted">
-                Browse the <Link to="/learn/courses">Innovation Academy</Link> to find one.
+                Browse the <Link to="/learn#courses">courses in Learn &amp; connect</Link> to find one.
               </p>
             </div>
           )}
@@ -136,7 +141,9 @@ export function MyLearning() {
             </section>
           </div>
 
-          {data.recommended.length > 0 && (
+          {recSections.length > 0 ? (
+            <RecommendationSections sections={recSections} onChanged={recs.reload} />
+          ) : data.recommended.length > 0 && (
             <>
               <h2 className="h2">Recommended next</h2>
               <CourseGrid courses={data.recommended} empty="" />
