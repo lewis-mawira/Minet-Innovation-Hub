@@ -7,6 +7,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# ffmpeg builds the narrated lesson videos (slides + voice) in the worker
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 # Install dependencies first so this layer is cached until requirements.txt changes
 COPY requirements.txt .
 RUN pip install -r requirements.txt

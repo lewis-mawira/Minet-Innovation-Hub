@@ -32,7 +32,7 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(120))
     initials: Mapped[str] = mapped_column(String(4))
     email: Mapped[str] = mapped_column(String(160), unique=True)
-    # One of app.security.ROLES: Employee, CourseAuthor, LearningAdmin, InnovationAdmin.
+    # One of app.security.ROLES: Employee, InnovationAdmin, ITAdmin, SuperAdmin.
     role: Mapped[str] = mapped_column(String(40), default="Employee")
     password_hash: Mapped[Optional[str]] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -42,6 +42,23 @@ class User(Base):
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     created_by_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    # Academy level: Explorer, Associate, Practitioner or Champion (app.security.LEVELS).
+    level: Mapped[str] = mapped_column(String(20), default="Explorer", server_default="Explorer")
+
+
+class LevelChange(Base):
+    """History of promotions (and corrections): who moved whom, when and why."""
+    __tablename__ = "level_changes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    from_level: Mapped[str] = mapped_column(String(20))
+    to_level: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str] = mapped_column(String(400))
+    changed_by_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    user: Mapped["User"] = relationship(foreign_keys=[user_id])
+    changed_by: Mapped[Optional["User"]] = relationship(foreign_keys=[changed_by_id])
 
 
 class AuthSession(Base):
@@ -115,6 +132,12 @@ class Challenge(Base):
     # "closing soon" nudges. Null = no announcement / no deadline.
     opens_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     closes_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # Challenges proposed by an Innovation admin stay Pending until a Super admin approves them.
+    approval_status: Mapped[str] = mapped_column(String(20), default="Approved", server_default="Approved")
+    created_by_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    reviewed_by_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    review_note: Mapped[Optional[str]] = mapped_column(String(400))
 
     horizon: Mapped[Horizon] = relationship()
     types: Mapped[list[InnovationType]] = relationship(

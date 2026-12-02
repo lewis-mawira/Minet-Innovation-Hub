@@ -167,12 +167,15 @@ LIBRARY = {
 }
 
 
-ADMIN_NAME = os.getenv("ADMIN_NAME", "Innovation Admin")
+ADMIN_NAME = os.getenv("ADMIN_NAME", "Super Admin")
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@example.com").lower()
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "Admin2026Minet")
 DEMO_PASSWORD = os.getenv("DEMO_USER_PASSWORD", "Innovate2026")
-# Everyone else is an Employee. Two colleagues hold the Academy roles so each tier can be tried.
-DEMO_ROLES = {"Peter Mutua": "CourseAuthor", "Amina Hassan": "LearningAdmin"}
+# Everyone else is an Employee. Two colleagues are Innovation admins and there is one IT admin,
+# so every role can be tried. ADMIN_EMAIL is the Super admin.
+DEMO_ROLES = {"Peter Mutua": "InnovationAdmin", "Amina Hassan": "InnovationAdmin"}
+IT_ADMIN_NAME = "IT Admin"
+IT_ADMIN_EMAIL = os.getenv("IT_ADMIN_EMAIL", "it.admin@example.com").lower()
 
 
 def seed(db: Session) -> None:
@@ -185,10 +188,12 @@ def seed(db: Session) -> None:
              for i, (n, d) in enumerate(TYPES, 1)}
     stages = {n: Stage(name=n, description=d, sort_order=i) for i, (n, d) in enumerate(STAGES, 1)}
     admin = User(name=ADMIN_NAME, initials="".join(w[0] for w in ADMIN_NAME.split()[:2]).upper(),
-                 email=ADMIN_EMAIL, role="InnovationAdmin", password_hash=hash_password(ADMIN_PASSWORD),
+                 email=ADMIN_EMAIL, role="SuperAdmin", password_hash=hash_password(ADMIN_PASSWORD),
                  must_change_password=True)
     db.add(admin)
     db.flush()
+    db.add(User(name=IT_ADMIN_NAME, initials="IT", email=IT_ADMIN_EMAIL, role="ITAdmin",
+                password_hash=demo_hash, created_by_id=admin.id))
     users = {n: User(name=n, initials=i, email=n.lower().replace(" ", ".") + "@example.com",
                      role=DEMO_ROLES.get(n, "Employee"),
                      password_hash=demo_hash, created_by_id=admin.id)

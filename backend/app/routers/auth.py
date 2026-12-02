@@ -1,23 +1,30 @@
+import os
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..activity import client_ip, record
 from ..db import get_db
-from ..models import AuthSession, User
-from ..security import (COOKIE_SECURE, LOCK_MINUTES, MAX_FAILED_ATTEMPTS, SESSION_COOKIE, SESSION_HOURS,
-                        burn_password_check, create_session, get_session_user, hash_password,
-                        password_problem, permissions_for, verify_password)
+from ..models import ActivityLog, AuthSession, User
+from ..security import (COOKIE_SECURE, LOCK_MINUTES, MAX_FAILED_ATTEMPTS, SESSION_COOKIE, burn_password_check,
+                        create_session, get_session_user, hash_password, password_problem, permissions_for,
+                        session_hours_for, verify_password)
 from ..serializers import user_out
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
+# One message for every sign-in failure, so the response never reveals whether an email exists,
+# is inactive or is locked.
+GENERIC_FAILURE = "Incorrect email or password. After several failed attempts an account is locked for a while."
+IP_FAILURE_LIMIT = int(os.getenv("IP_FAILURE_LIMIT", "20"))  # failed sign-ins from one address ...
+IP_FAILURE_WINDOW_MINUTES = 15  # ... inside this window block further attempts from it
+
 
 def me_payload(user: User) -> dict:
-    return {**user_out(user), "permissions": permissions_for(user),
+    return {**user_out(user), "level": user.level, "permissions": permissions_for(user),
             "must_change_password": user.must_change_password}
 
 
@@ -29,21 +36,30 @@ class LoginIn(BaseModel):
 @router.post("/login")
 def login(payload: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     email = payload.email.strip().lower()
-    user = db.scalar(select(User).where(User.email == email))
     now = datetime.now()
+
+    # Password guessing across many accounts from one address is stopped here, before any lookup.
+    ip = client_ip(request)
+    if ip and (db.scalar(select(func.count()).select_from(ActivityLog).where(
+            ActivityLog.action == "auth.login_failed", ActivityLog.ip == ip,
+            ActivityLog.created_at >= now - timedelta(minutes=IP_FAILURE_WINDOW_MINUTES))) or 0) >= IP_FAILURE_LIMIT:
+        burn_password_check(payload.password)
+        raise HTTPException(429, "Too many failed attempts from this address. Try again in a few minutes.")
+
+    user = db.scalar(select(User).where(User.email == email))
 
     if not user or not user.is_active or not user.password_hash:
         burn_password_check(payload.password)
         note = " (inactive account)" if user and not user.is_active else ""
         record(db, request, None, "auth.login_failed", f"Failed sign-in for {email}{note}", actor_email=email)
         db.commit()
-        raise HTTPException(401, "Incorrect email or password.")
+        raise HTTPException(401, GENERIC_FAILURE)
 
     if user.locked_until and user.locked_until > now:
-        minutes = max(1, int((user.locked_until - now).total_seconds() // 60) + 1)
+        burn_password_check(payload.password)
         record(db, request, user, "auth.login_blocked", "Sign-in blocked: account temporarily locked")
         db.commit()
-        raise HTTPException(429, f"Too many attempts. Try again in {minutes} minutes.")
+        raise HTTPException(401, GENERIC_FAILURE)
 
     if not verify_password(payload.password, user.password_hash):
         user.failed_attempts += 1
@@ -53,14 +69,14 @@ def login(payload: LoginIn, request: Request, response: Response, db: Session = 
             user.locked_until = now + timedelta(minutes=LOCK_MINUTES)
             record(db, request, user, "auth.locked", f"Account locked for {LOCK_MINUTES} minutes after repeated failures")
         db.commit()
-        raise HTTPException(401, "Incorrect email or password.")
+        raise HTTPException(401, GENERIC_FAILURE)
 
     user.failed_attempts, user.locked_until, user.last_login_at = 0, None, now
     token = create_session(db, user, client_ip(request))
     record(db, request, user, "auth.login", "Signed in")
     db.commit()
     response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax", secure=COOKIE_SECURE,
-                        max_age=SESSION_HOURS * 3600, path="/")
+                        max_age=session_hours_for(user) * 3600, path="/")
     return me_payload(user)
 
 
@@ -88,7 +104,7 @@ def change_password(payload: PasswordIn, request: Request, db: Session = Depends
                     user: User = Depends(get_session_user)):
     if not verify_password(payload.current_password, user.password_hash):
         raise HTTPException(422, {"errors": {"current_password": "Your current password is not correct."}})
-    problem = password_problem(payload.new_password)
+    problem = password_problem(payload.new_password, user)
     if problem:
         raise HTTPException(422, {"errors": {"new_password": problem}})
     if payload.new_password == payload.current_password:

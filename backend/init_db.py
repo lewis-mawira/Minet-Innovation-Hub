@@ -18,7 +18,7 @@ from seed import ADMIN_EMAIL, seed
 
 
 # Role names used before the Academy merge. They carry no permissions in the current code.
-LEGACY_ROLES = {"admin": "InnovationAdmin", "user": "Employee"}
+LEGACY_ROLES = {"admin": "SuperAdmin", "user": "Employee"}
 
 
 def _stamp_alembic() -> None:
@@ -38,6 +38,20 @@ def _stamp_alembic() -> None:
         print("Stamped Alembic at head.")
     except Exception as exc:  # pragma: no cover - informational only
         print(f"Could not stamp Alembic: {exc}")
+
+
+def upgrade_with_alembic() -> bool:
+    """Bring a database that Alembic already manages up to the latest migration BEFORE create_all runs.
+    Otherwise create_all would add new tables first and the migration that creates them would fail.
+    Returns True if migrations were applied."""
+    if "alembic_version" not in inspect(engine).get_table_names():
+        return False
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+    command.upgrade(Config(str(Path(__file__).resolve().parent / "alembic.ini")), "head")
+    print("Applied database migrations.")
+    return True
 
 
 def normalise_legacy_roles(db) -> int:
@@ -97,6 +111,8 @@ def main(reset: bool) -> None:
     if reset:
         Base.metadata.drop_all(engine)
         print("Dropped existing tables.")
+    if not reset:
+        upgrade_with_alembic()
     Base.metadata.create_all(engine)   # only adds tables that are missing; never alters existing ones
     fresh = False
     with SessionLocal() as db:

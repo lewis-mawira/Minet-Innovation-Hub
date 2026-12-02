@@ -15,7 +15,7 @@ def test_legacy_v2_roles_are_converted_so_admins_keep_access():
         try:
             assert normalise_legacy_roles(db) >= 2
             db.refresh(old_admin), db.refresh(old_user)
-            assert old_admin.role == "InnovationAdmin" and old_user.role == "Employee"
+            assert old_admin.role == "SuperAdmin" and old_user.role == "Employee"
         finally:
             db.delete(old_admin), db.delete(old_user)
             db.commit()

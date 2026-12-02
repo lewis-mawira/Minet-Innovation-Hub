@@ -10,9 +10,11 @@ from .models import ActivityLog, User
 def client_ip(request: Optional[Request]) -> Optional[str]:
     if request is None:
         return None
-    forwarded = request.headers.get("x-forwarded-for")  # set by the reverse proxy in production
+    forwarded = request.headers.get("x-forwarded-for")  # set by our own reverse proxy (nginx)
     if forwarded:
-        return forwarded.split(",")[0].strip()[:45]
+        # The proxy APPENDS the address it saw. Anything before that was supplied by the caller and
+        # can be forged, so the last entry is the only one that can be trusted.
+        return forwarded.split(",")[-1].strip()[:45]
     return request.client.host[:45] if request.client else None
 
 

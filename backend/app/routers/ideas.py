@@ -53,7 +53,8 @@ def validate(p: IdeaIn, db: Session) -> dict[str, str]:
         found = db.scalars(select(InnovationType.id).where(InnovationType.id.in_(p.type_ids))).all()
         if len(set(found)) != len(set(p.type_ids)):
             errors["type_ids"] = "One or more innovation types are not valid."
-    if p.challenge_id and not db.get(Challenge, p.challenge_id):
+    if p.challenge_id and not db.scalar(select(Challenge.id).where(
+            Challenge.id == p.challenge_id, Challenge.approval_status == "Approved")):
         errors["challenge_id"] = "That challenge does not exist."
     return errors
 

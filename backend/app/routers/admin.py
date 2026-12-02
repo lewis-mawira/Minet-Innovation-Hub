@@ -14,12 +14,18 @@ from ..activity import record
 from ..db import get_db
 from ..lms_models import Certificate, Course, Enrollment
 from ..models import (ActivityLog, Experiment, Idea, LearningPath, MentorRequest, User, UserPathProgress)
-from ..security import (ADMIN_ROLE, DEFAULT_ROLE, ROLE_INFO, ROLES, generate_temp_password, hash_password,
-                        require_admin, revoke_sessions)
+from ..security import (ADMIN_ROLE, DEFAULT_ROLE, IT_ADMIN_ROLE, ROLE_INFO, ROLES, SUPER_ADMIN_ROLE,
+                        generate_temp_password, hash_password, require_permission, revoke_sessions)
 from ..serializers import experiment_card, idea_card, idea_detail, idea_horizon, type_names
 from ..services import path_state, progress_map
 
-router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+# Every route names the permission it needs. There is no blanket "admin" gate: what each role may
+# open is decided here, on the server.
+needs_users = Depends(require_permission("user:manage"))
+needs_ideas = Depends(require_permission("idea:view_all"))
+needs_activity = Depends(require_permission("activity:view_all"))
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CATEGORIES = ["auth", "idea", "learning", "academy", "community", "mentor", "admin", "navigation"]
@@ -37,7 +43,7 @@ def initials_for(name: str) -> str:
 
 def user_row(u: User, ideas: dict, done: dict, last_act: dict) -> dict:
     return {"id": u.id, "name": u.name, "initials": u.initials, "email": u.email, "role": u.role,
-            "is_active": u.is_active, "must_change_password": u.must_change_password,
+            "level": u.level, "is_active": u.is_active, "must_change_password": u.must_change_password,
             "locked": bool(u.locked_until and u.locked_until > datetime.now()),
             "created_at": iso(u.created_at), "last_login_at": iso(u.last_login_at),
             "last_activity_at": iso(last_act.get(u.id)),
@@ -86,11 +92,11 @@ def activity_query(user_id, category, action, q, date_from, date_to, include_vie
 
 
 # ---------- overview ----------
-@router.get("/overview")
+@router.get("/overview", dependencies=[needs_ideas])
 def overview(db: Session = Depends(get_db)):
     now = datetime.now()
     users = list(db.scalars(select(User)))
-    regular = [u for u in users if u.role != ADMIN_ROLE]
+    regular = [u for u in users if u.role not in (SUPER_ADMIN_ROLE, IT_ADMIN_ROLE)]
     active = [u for u in regular if u.is_active]
     since7, since1 = now - timedelta(days=7), now - timedelta(days=1)
 
@@ -132,7 +138,7 @@ def overview(db: Session = Depends(get_db)):
     return {
         "stats": {
             "users_total": len(regular), "users_active": len(active),
-            "admins": sum(1 for u in users if u.role == ADMIN_ROLE),
+            "admins": sum(1 for u in users if u.role in (SUPER_ADMIN_ROLE, IT_ADMIN_ROLE)),
             "signed_in_7d": signed_in_7d, "never_signed_in": sum(1 for u in active if not u.last_login_at),
             "logins_24h": logins_24h, "failed_logins_24h": failed_24h,
             "ideas_submitted": sum(n for s, n in status_counts.items() if s != "Draft"),
@@ -158,7 +164,7 @@ def overview(db: Session = Depends(get_db)):
 
 
 # ---------- users ----------
-@router.get("/users")
+@router.get("/users", dependencies=[needs_users])
 def list_users(search: Optional[str] = None, role: Optional[str] = None, status: Optional[str] = None,
                db: Session = Depends(get_db)):
     stmt = select(User).order_by(User.name)
@@ -182,7 +188,7 @@ class UserCreate(BaseModel):
 
 
 @router.post("/users", status_code=201)
-def create_user(payload: UserCreate, request: Request, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+def create_user(payload: UserCreate, request: Request, db: Session = Depends(get_db), admin: User = Depends(require_permission("user:manage"))):
     name, email = payload.name.strip(), payload.email.strip().lower()
     errors = {}
     if len(name) < 2:
@@ -219,7 +225,7 @@ def _other_active_admins(db: Session, exclude_id: int) -> int:
 
 @router.put("/users/{user_id}")
 def update_user(user_id: int, payload: UserUpdate, request: Request, db: Session = Depends(get_db),
-                admin: User = Depends(require_admin)):
+                admin: User = Depends(require_permission("user:manage"))):
     u = db.get(User, user_id)
     if not u:
         raise HTTPException(404, "User not found")
@@ -233,14 +239,17 @@ def update_user(user_id: int, payload: UserUpdate, request: Request, db: Session
         if u.id == admin.id:
             raise HTTPException(409, "You cannot change your own role.")
         if u.role == ADMIN_ROLE and u.is_active and _other_active_admins(db, u.id) == 0:
-            raise HTTPException(409, "There must be at least one active Innovation admin.")
+            raise HTTPException(409, "There must be at least one active Super admin.")
         changes.append(f"role {u.role} to {payload.role}")
+        record(db, request, admin, "admin.role_changed",
+               f"Changed role of {u.name} ({u.email}) from {u.role} to {payload.role}", "user", u.id)
         u.role = payload.role
+        revoke_sessions(db, u.id)   # the new role takes effect at the next sign-in
     if payload.is_active is not None and payload.is_active != u.is_active:
         if u.id == admin.id:
             raise HTTPException(409, "You cannot deactivate your own account.")
         if not payload.is_active and u.role == ADMIN_ROLE and _other_active_admins(db, u.id) == 0:
-            raise HTTPException(409, "There must be at least one active Innovation admin.")
+            raise HTTPException(409, "There must be at least one active Super admin.")
         u.is_active = payload.is_active
         if not payload.is_active:
             revoke_sessions(db, u.id)
@@ -255,7 +264,8 @@ def update_user(user_id: int, payload: UserUpdate, request: Request, db: Session
 
 
 @router.post("/users/{user_id}/reset-password")
-def reset_password(user_id: int, request: Request, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+def reset_password(user_id: int, request: Request, db: Session = Depends(get_db),
+                   admin: User = Depends(require_permission("user:manage"))):
     u = db.get(User, user_id)
     if not u:
         raise HTTPException(404, "User not found")
@@ -268,7 +278,7 @@ def reset_password(user_id: int, request: Request, db: Session = Depends(get_db)
     return {"temporary_password": temp, "email": u.email}
 
 
-@router.get("/users/{user_id}")
+@router.get("/users/{user_id}", dependencies=[needs_users])
 def user_detail(user_id: int, db: Session = Depends(get_db)):
     u = db.get(User, user_id)
     if not u:
@@ -302,7 +312,7 @@ def user_detail(user_id: int, db: Session = Depends(get_db)):
 
 
 # ---------- activity ----------
-@router.get("/activity")
+@router.get("/activity", dependencies=[needs_activity])
 def activity(user_id: Optional[int] = None, category: Optional[str] = None, action: Optional[str] = None,
              q: Optional[str] = None, date_from: Optional[date] = None, date_to: Optional[date] = None,
              include_views: bool = False, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
@@ -319,7 +329,7 @@ def activity(user_id: Optional[int] = None, category: Optional[str] = None, acti
 def export_activity(request: Request, user_id: Optional[int] = None, category: Optional[str] = None,
                     action: Optional[str] = None, q: Optional[str] = None, date_from: Optional[date] = None,
                     date_to: Optional[date] = None, include_views: bool = False, db: Session = Depends(get_db),
-                    admin: User = Depends(require_admin)):
+                    admin: User = Depends(require_permission("activity:view_all"))):
     rows = db.scalars(activity_query(user_id, category, action, q, date_from, date_to, include_views)
                       .limit(5000)).unique().all()
     buf = io.StringIO()
@@ -335,7 +345,7 @@ def export_activity(request: Request, user_id: Optional[int] = None, category: O
 
 
 # ---------- ideas across all users ----------
-@router.get("/ideas")
+@router.get("/ideas", dependencies=[needs_ideas])
 def all_ideas(status: Optional[str] = None, owner_id: Optional[int] = None, q: Optional[str] = None,
               db: Session = Depends(get_db)):
     stmt = select(Idea).where(Idea.is_duplicate.is_(False)).order_by(Idea.id.desc())
@@ -355,7 +365,7 @@ def all_ideas(status: Optional[str] = None, owner_id: Optional[int] = None, q: O
         "statuses": ["Draft", "Submitted", "In review", "Needs clarification"]}
 
 
-@router.get("/ideas/{idea_id}")
+@router.get("/ideas/{idea_id}", dependencies=[needs_ideas])
 def idea_view(idea_id: int, db: Session = Depends(get_db)):
     i = db.get(Idea, idea_id)
     if not i:

@@ -61,8 +61,12 @@ def test_lockout_after_repeated_failures():
     try:
         for _ in range(5):
             assert c.post("/api/auth/login", json={"email": email, "password": "wrong-pass-1"}).status_code == 401
-        blocked = c.post("/api/auth/login", json={"email": email, "password": "Innovate2026"})
-        assert blocked.status_code == 429
+        # Even the right password is refused while locked, and the answer is the same generic one,
+        # so it never reveals that the account exists or is locked.
+        blocked = c.post("/api/auth/login", json={"email": email, "password": ALEX[1]})
+        assert blocked.status_code == 401 and "Incorrect email or password" in blocked.json()["detail"]
+        with SessionLocal() as db:
+            assert db.scalar(select(User).where(User.email == email)).locked_until is not None
     finally:
         with SessionLocal() as db:
             u = db.scalar(select(User).where(User.email == email))
@@ -98,7 +102,7 @@ def test_leaderboards_exclude_admin(alex):
     for tab in ("learning", "ideas"):
         lb = get(alex, f"/api/leaderboard?tab={tab}")
         assert lb["me"]["rank"] == 8, tab
-        assert lb["total"] == 10 and all(e["name"] != "Innovation Admin" for e in lb["entries"])
+        assert lb["total"] == 10 and all(e["name"] not in ("Super Admin", "IT Admin") for e in lb["entries"])
     top = get(alex, "/api/leaderboard?tab=learning&limit=3")["entries"]
     assert [e["name"] for e in top] == ["Wanjiku Otieno", "Brian Kamau", "Faith Njeri"]
     assert get(alex, "/api/leaderboard?tab=learning")["me"]["summary"] == "Rank 8 \u00b7 1 completed path"
@@ -177,7 +181,7 @@ def test_admin_flow():
         assert c.get("/api/home").status_code == 403                      # blocked until password changed
         weak = c.post("/api/auth/change-password", json={"current_password": ADMIN[1], "new_password": "short"})
         assert weak.status_code == 422
-        ok = c.post("/api/auth/change-password", json={"current_password": ADMIN[1], "new_password": "Minet#Admin2027x"})
+        ok = c.post("/api/auth/change-password", json={"current_password": ADMIN[1], "new_password": "Minet#Portal2027x"})
         assert ok.status_code == 200 and ok.json()["must_change_password"] is False
 
         ov = get(c, "/api/admin/overview")

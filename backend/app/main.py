@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from . import config
 from .routers import (activity, admin, auth, challenges, engagement, home, ideas, knowledge, leaderboard,
                       learning, lms_admin, lms_analytics, lms_assessments, lms_assets, lms_catalog,
-                      lms_certificates, lms_media, reference, search)
+                      lms_certificates, lms_media, levels, reference, search, security_admin)
 from .db import SessionLocal
 from .models import User
 from .security import ROLES, get_current_user
@@ -59,6 +59,32 @@ app.add_middleware(
 )
 
 
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+@app.middleware("http")
+async def protect(request, call_next):
+    """Two cheap protections that cost nothing in normal use.
+
+    * A browser request that changes data must come from our own site. If it carries an Origin
+      header for some other site it is refused (a second layer on top of SameSite cookies).
+    * Responses say they must not be sniffed, framed or leak the page address.
+    """
+    origin = request.headers.get("origin")
+    if request.method in UNSAFE_METHODS and origin and request.url.path.startswith("/api/"):
+        host = urlparse(origin).netloc
+        same_site = host == request.headers.get("host") or origin.rstrip("/") in _allowed_origins()
+        if not same_site:
+            return JSONResponse({"detail": "Request blocked: it did not come from this site."}, status_code=403)
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
@@ -69,8 +95,9 @@ app.include_router(auth.router)
 # Innovation Hub: every route requires a signed-in user.
 for module in (reference, home, challenges, ideas, learning, leaderboard, knowledge, search, activity):
     app.include_router(module.router, dependencies=[Depends(get_current_user)])
-# Admin console (users, activity, ideas): permission checks are inside the router.
-app.include_router(admin.router)
+# Admin console and its parts. Every route inside names the permission it needs.
+for module in (admin, security_admin, levels):
+    app.include_router(module.router)
 # Academy (LMS) and engagement. Every endpoint declares its own permission; the one deliberately
 # public route is certificate verification (/api/lms/certificates/verify/{code}).
 for module in (lms_catalog, lms_assessments, lms_certificates, lms_assets, lms_admin, lms_analytics,

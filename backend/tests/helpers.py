@@ -12,9 +12,10 @@ from app.security import hash_password
 # Passwords follow DEMO_USER_PASSWORD and ADMIN_PASSWORD when set (as in Docker), else the README defaults.
 _DEMO = os.environ.get("DEMO_USER_PASSWORD", "Innovate2026")
 ALEX = ("alex.mwangi@example.com", _DEMO)           # Employee
-PETER = ("peter.mutua@example.com", _DEMO)         # CourseAuthor
-AMINA = ("amina.hassan@example.com", _DEMO)        # LearningAdmin
-ADMIN = (os.environ.get("ADMIN_EMAIL", "admin@example.com"), os.environ.get("ADMIN_PASSWORD", "Admin2026Minet"))             # InnovationAdmin
+PETER = ("peter.mutua@example.com", _DEMO)         # InnovationAdmin
+AMINA = ("amina.hassan@example.com", _DEMO)        # InnovationAdmin
+IT = ("it.admin@example.com", _DEMO)                # ITAdmin
+ADMIN = (os.environ.get("ADMIN_EMAIL", "admin@example.com"), os.environ.get("ADMIN_PASSWORD", "Admin2026Minet"))             # SuperAdmin
 
 
 def login(email: str, password: str) -> TestClient:

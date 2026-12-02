@@ -12,6 +12,7 @@ import os
 os.environ["DB_NAME"] = os.environ.get("TEST_DB_NAME", "innovation_hub_test")
 os.environ["OPENMAIC_BASE_URL"] = ""            # integration tests point it at a local stub
 os.environ["OPENMAIC_ACCESS_CODE"] = ""
+os.environ["IP_FAILURE_LIMIT"] = "100000"    # the sign-in throttle has its own test; others must not trip it
 os.environ["EMAIL_PROVIDER"] = "log"
 os.environ["EMAIL_REDIRECT_TO"] = ""
 os.environ["ENGAGEMENT_AI_BASE_URL"] = ""
