@@ -1,0 +1,5 @@
+.venv/
+*.onnx
+*.bin
+*.log
+__pycache__/

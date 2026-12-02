@@ -38,12 +38,17 @@ MARGIN, TOP_BAR = 104, 8
 INTRO_S, OUTRO_S = 3.0, 4.0
 LOGO_PATHS = [Path(__file__).resolve().parents[3] / "frontend" / "src" / "assets" / "minet-logo.png",
               Path(__file__).resolve().parents[3] / "reference" / "minet-logo-supplied.png"]
+FONT_DIR = Path(__file__).resolve().parent / "fonts"
+# The slides use the font bundled with Minet (Inter, the website's own font) so a video looks
+# the same wherever it is built; system fonts are only a fallback if those files are missing.
+BUNDLED = {"regular": str(FONT_DIR / "Inter-Regular.woff"), "light": str(FONT_DIR / "Inter-Regular.woff"),
+           "bold": str(FONT_DIR / "Inter-SemiBold.woff")}
 FONT_CANDIDATES = {
-    "regular": ["C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf",
+    "regular": [BUNDLED["regular"], "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
-    "bold": ["C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf",
+    "bold": [BUNDLED["bold"], "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf",
              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
-    "light": ["C:/Windows/Fonts/segoeuil.ttf", "C:/Windows/Fonts/segoeui.ttf",
+    "light": [BUNDLED["light"], "C:/Windows/Fonts/segoeuil.ttf", "C:/Windows/Fonts/segoeui.ttf",
               "C:/Windows/Fonts/arial.ttf",
               "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
 }
@@ -148,7 +153,7 @@ def _cover(path: Path, *, course: str, title: str, position: str, footer: str) -
     from PIL import Image, ImageDraw
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
-    _chrome(img, d, eyebrow=course, footer=footer, kicker="KENYA \u25aa INNOVATION HUB")
+    _chrome(img, d, eyebrow=course, footer=footer, kicker="KENYA \u2022 INNOVATION HUB")
     _spaced(d, (MARGIN, 214), "THIS LESSON COVERS", _font("bold", 15), MUTED, 2.0)
     y = _title(d, title, 250, size=58, colour=RED)
     if position:
